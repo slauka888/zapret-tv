@@ -94,4 +94,12 @@ class Prefs(context: Context) {
     var apkReadyNotes: String
         get() = sp.getString("apk_ready_notes", "") ?: ""
         set(value) = sp.edit().putString("apk_ready_notes", value).apply()
+
+    var batteryPromptShown: Boolean
+        get() = sp.getBoolean("battery_prompt_shown", false)
+        set(value) = sp.edit().putBoolean("battery_prompt_shown", value).apply()
+
+    var donateShown: Boolean
+        get() = sp.getBoolean("donate_shown", false)
+        set(value) = sp.edit().putBoolean("donate_shown", value).apply()
 }

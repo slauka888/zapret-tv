@@ -1,5 +1,8 @@
 package com.zapret.tv.ui
 
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
 import android.text.InputType
 import android.view.View
 import android.view.ViewGroup
@@ -24,6 +27,9 @@ class SettingsScreen(activity: MainActivity) : BaseScreen(activity) {
     private lateinit var strategiesUrlValue: TextView
     private lateinit var sitesUrlValue: TextView
     private lateinit var apkUrlValue: TextView
+    private lateinit var batteryValue: TextView
+    private lateinit var donateRow: LinearLayout
+    private lateinit var donateValue: TextView
 
     private lateinit var dnsRow: LinearLayout
     private lateinit var ipv6Row: LinearLayout
@@ -35,6 +41,7 @@ class SettingsScreen(activity: MainActivity) : BaseScreen(activity) {
     private lateinit var strategiesUrlRow: LinearLayout
     private lateinit var sitesUrlRow: LinearLayout
     private lateinit var apkUrlRow: LinearLayout
+    private lateinit var batteryRow: LinearLayout
     private lateinit var resetRow: LinearLayout
 
     private fun valueViewOf(row: LinearLayout): TextView =
@@ -126,7 +133,24 @@ class SettingsScreen(activity: MainActivity) : BaseScreen(activity) {
         ) { confirmResetTests() }
         content.addView(resetRow)
 
-        // ------------------------------------------------------------ sources
+        // ------------------------------------------------------------ energy
+        content.addView(sectionTitle("ЭНЕРГИЯ", top = 14, bottom = 8))
+        batteryRow = rowCard(
+            "Защита от убийства в фоне", "",
+            "На ТВ с малым объёмом RAM система может выгружать VpnService при запуске плеера. Исключите Zapret TV из оптимизации батареи, чтобы обход не отключался при открытии YouTube.",
+            11.5f
+        ) { requestBatteryExemption() }
+        content.addView(batteryRow)
+
+        // ------------------------------------------------------------ support
+        content.addView(sectionTitle("ПОДДЕРЖКА ПРОЕКТА", top = 14, bottom = 8))
+        donateRow = rowCard(
+            "Поддержать проект", "CloudTips",
+            "Помочь развитию Zapret TV — донат через CloudTips. Ссылка откроется в браузере устройства.",
+            11.5f
+        ) { openDonateDialog() }
+        content.addView(donateRow)
+        donateValue = valueViewOf(donateRow)
         content.addView(sectionTitle("ИСТОЧНИКИ ОБНОВЛЕНИЙ", top = 14, bottom = 8))
         listsUrlRow = rowCard(
             "Списки доменов (база URL)", "",
@@ -264,6 +288,45 @@ class SettingsScreen(activity: MainActivity) : BaseScreen(activity) {
         }
     }
 
+    private fun requestBatteryExemption() {
+        val p = AppController.prefs
+        val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
+        intent.data = Uri.parse("package:${activity.packageName}")
+        try {
+            activity.startActivity(intent)
+            p.batteryPromptShown = true
+            refresh()
+            batteryRow.post { batteryRow.requestFocus() }
+        } catch (e: Exception) {
+            AppController.toast("Не удалось открыть настройки энергопотребления")
+        }
+    }
+
+    private fun openDonateDialog() {
+        val p = AppController.prefs
+        val donateUrl = "https://pay.cloudtips.ru/p/a7b39d5d"
+        p.donateShown = true
+        refresh()
+        showMessageDialog(
+            activity, "Поддержать проект",
+            "Помочь развитию Zapret TV — донат через CloudTips:\n\n$donateUrl\n\nНажмите «Открыть», чтобы перейти по ссылке в браузере.",
+            positive = "Открыть",
+            negative = "Закрыть",
+            cancelable = true,
+            onPositive = {
+                val browserIntent = Intent(Intent.ACTION_VIEW, Uri.parse(donateUrl))
+                try {
+                    activity.startActivity(browserIntent)
+                } catch (e: Exception) {
+                    AppController.toast("Не удалось открыть браузер")
+                }
+            },
+            onDismiss = {
+                donateRow.post { donateRow.requestFocus() }
+            }
+        )
+    }
+
     private fun editUrl(title: String, row: LinearLayout, defaultHint: String, isApkManifest: Boolean) {
         val p = AppController.prefs
         val current = when {
@@ -331,5 +394,11 @@ class SettingsScreen(activity: MainActivity) : BaseScreen(activity) {
         urlValue(strategiesUrlValue, p.strategiesUrl, "по умолчанию")
         urlValue(sitesUrlValue, p.sitesBaseUrl, "по умолчанию")
         urlValue(apkUrlValue, p.apkManifestUrl, "не задан")
+
+        batteryValue.text = if (p.batteryPromptShown) "Запрос отправлен" else "Не настроено"
+        batteryValue.setTextColor(if (p.batteryPromptShown) Pal.ACCENT else Pal.MUTED)
+
+        donateValue.text = if (p.donateShown) "Открыт" else "—"
+        donateValue.setTextColor(if (p.donateShown) Pal.ACCENT else Pal.MUTED)
     }
 }
