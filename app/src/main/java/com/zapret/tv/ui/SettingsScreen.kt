@@ -36,6 +36,8 @@ class SettingsScreen(activity: MainActivity) : BaseScreen(activity) {
     private lateinit var donateRow: LinearLayout
     private lateinit var donateValue: TextView
     private lateinit var proxyValue: TextView
+    private lateinit var smartTubeRow: LinearLayout
+    private lateinit var smartTubeValue: TextView
 
     private lateinit var dnsRow: LinearLayout
     private lateinit var ipv6Row: LinearLayout
@@ -159,6 +161,17 @@ class SettingsScreen(activity: MainActivity) : BaseScreen(activity) {
         ) { toggleProxyOnly() }
         content.addView(proxyOnlyRow)
         proxyValue = valueViewOf(proxyOnlyRow)
+
+        // ------------------------------------------------------------ smarttube
+        content.addView(sectionTitle("SMARTTUBЕ", top = 14, bottom = 8))
+        smartTubeRow = rowCard(
+            "SmartTube — YouTube через SOCKS5",
+            lanIpPort(),
+            "В настройках SmartTube укажите SOCKS5-прокси на этот адрес, затем нажмите карточку, чтобы запустить SmartTube. Приложение должно быть установлено отдельно (com.teamsmart.videomanager.tv).",
+            11.5f
+        ) { launchSmartTube() }
+        content.addView(smartTubeRow)
+        smartTubeValue = valueViewOf(smartTubeRow)
 
         // ------------------------------------------------------------ support
         content.addView(sectionTitle("ПОДДЕРЖКА ПРОЕКТА", top = 14, bottom = 8))
@@ -360,6 +373,25 @@ class SettingsScreen(activity: MainActivity) : BaseScreen(activity) {
         }
     }
 
+    private fun launchSmartTube() {
+        val packageName = "com.teamsmart.videomanager.tv"
+        try {
+            val intent = activity.packageManager.getLaunchIntentForPackage(packageName)
+            if (intent != null) {
+                activity.startActivity(intent)
+                val p = AppController.prefs
+                if (!p.smartTubePromptShown) {
+                    p.smartTubePromptShown = true
+                    refresh()
+                }
+            } else {
+                AppController.toast("SmartTube не найден. Установите приложение SmartTube.")
+            }
+        } catch (e: Exception) {
+            AppController.toast("Не удалось запустить SmartTube")
+        }
+    }
+
     private fun editUrl(title: String, row: LinearLayout, defaultHint: String, isApkManifest: Boolean) {
         val p = AppController.prefs
         val current = when {
@@ -436,6 +468,9 @@ class SettingsScreen(activity: MainActivity) : BaseScreen(activity) {
 
         proxyValue.text = if (p.proxyOnly) lanIpPort() else "ВЫКЛ"
         proxyValue.setTextColor(if (p.proxyOnly) Pal.ACCENT else Pal.MUTED)
+
+        smartTubeValue.text = lanIpPort()
+        smartTubeValue.setTextColor(Pal.ACCENT)
     }
 
     /** Локальный LAN-IP + порт прокси для отображения в настройках. */

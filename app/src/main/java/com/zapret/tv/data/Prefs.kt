@@ -106,4 +106,8 @@ class Prefs(context: Context) {
     var proxyOnly: Boolean
         get() = sp.getBoolean("proxy_only", false)
         set(value) = sp.edit().putBoolean("proxy_only", value).apply()
+
+    var smartTubePromptShown: Boolean
+        get() = sp.getBoolean("smart_tube_prompt_shown", false)
+        set(value) = sp.edit().putBoolean("smart_tube_prompt_shown", value).apply()
 }
