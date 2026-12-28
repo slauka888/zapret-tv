@@ -141,6 +141,7 @@ class SettingsScreen(activity: MainActivity) : BaseScreen(activity) {
             11.5f
         ) { requestBatteryExemption() }
         content.addView(batteryRow)
+        batteryValue = valueViewOf(batteryRow)
 
         // ------------------------------------------------------------ support
         content.addView(sectionTitle("ПОДДЕРЖКА ПРОЕКТА", top = 14, bottom = 8))
