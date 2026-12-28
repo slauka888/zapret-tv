@@ -1,6 +1,7 @@
 package com.zapret.tv.data
 
 import android.content.Context
+import android.util.Log
 import com.zapret.tv.BuildConfig
 import org.json.JSONObject
 import java.io.File
@@ -469,8 +470,11 @@ class UpdateManager(
      * header so a truncated/error page is not offered for installation.
      * Call from a worker thread. Returns the target file on success, null on failure.
      */
-    /** Fetch the latest SmartTube APK download URL from GitHub Releases API. */
+    /** Fetch the latest SmartTube APK download URL from GitHub Releases API.
+     * Selects the asset matching the device CPU ABI (armeabi-v7a, arm64-v8a, x86_64). */
     fun fetchSmartTubeApkUrl(): String? {
+        val deviceAbi = android.os.Build.CPU_ABI
+        Log.d("ZapretTV", "fetchSmartTubeApkUrl: device ABI=$deviceAbi")
         return try {
             val conn = URL("https://api.github.com/repos/yuliskov/SmartTube/releases/latest").openConnection(socketProxy()) as HttpURLConnection
             conn.requestMethod = "GET"
@@ -483,12 +487,30 @@ class UpdateManager(
             val bytes = conn.inputStream.readBytes()
             val root = JSONObject(String(bytes, Charsets.UTF_8))
             val assets = root.optJSONArray("assets") ?: return null
+            // First pass: find asset matching device ABI
+            var fallbackUrl: String? = null
+            var universalUrl: String? = null
             for (i in 0 until assets.length()) {
                 val a = assets.optJSONObject(i) ?: continue
                 val name = a.optString("name")
-                if (name.endsWith(".apk", ignoreCase = true)) {
+                if (!name.endsWith(".apk", ignoreCase = true)) continue
+                if (fallbackUrl == null) fallbackUrl = a.optString("browser_download_url")
+                if (name.contains("universal", ignoreCase = true)) {
+                    universalUrl = a.optString("browser_download_url")
+                }
+                if (name.contains(deviceAbi, ignoreCase = true)) {
+                    Log.d("ZapretTV", "fetchSmartTubeApkUrl: matched ABI $deviceAbi -> $name")
                     return a.optString("browser_download_url")
                 }
+            }
+            // Fallback: universal APK (works on any ABI), then first .apk
+            if (universalUrl != null) {
+                Log.w("ZapretTV", "fetchSmartTubeApkUrl: no ABI match for $deviceAbi, using universal APK")
+                return universalUrl
+            }
+            if (fallbackUrl != null) {
+                Log.w("ZapretTV", "fetchSmartTubeApkUrl: no ABI match for $deviceAbi, using fallback: $fallbackUrl")
+                return fallbackUrl
             }
             null
         } catch (e: Exception) {
