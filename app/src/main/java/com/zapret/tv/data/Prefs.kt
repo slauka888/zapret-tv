@@ -102,4 +102,8 @@ class Prefs(context: Context) {
     var donateShown: Boolean
         get() = sp.getBoolean("donate_shown", false)
         set(value) = sp.edit().putBoolean("donate_shown", value).apply()
+
+    var proxyOnly: Boolean
+        get() = sp.getBoolean("proxy_only", false)
+        set(value) = sp.edit().putBoolean("proxy_only", value).apply()
 }

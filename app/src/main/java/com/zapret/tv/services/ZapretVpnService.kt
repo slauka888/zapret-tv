@@ -212,9 +212,11 @@ class ZapretVpnService : VpnService() {
         try {
             if (isStopRequested()) throw StartAbort(null)
             val strategy = AppController.strategies.selected()
-            AppController.onVpnDetail("Запуск прокси ByeDPI…")
+            val proxyOnly = AppController.prefs.proxyOnly
+            AppController.onVpnDetail(if (proxyOnly) "Запуск SOCKS5-прокси…" else "Запуск прокси ByeDPI…")
             AppController.beginVpnSessionTelemetry()
-            val args = AppController.strategies.resolveArgs(strategy, PROXY_PORT)
+            val bindAddress = if (proxyOnly) "0.0.0.0" else "127.0.0.1"
+            val args = AppController.strategies.resolveArgs(strategy, PROXY_PORT, bindAddress)
             val session = ProxySession(args, tag = "vpn", onEvent = { obj -> AppController.onTelemetryEvent(obj) })
             synchronized(lock) { proxySession = session }
             session.start()
@@ -225,30 +227,32 @@ class ZapretVpnService : VpnService() {
             }
             if (isStopRequested()) throw StartAbort(null)
 
-            AppController.onVpnDetail("Создание VPN-туннеля…")
-            val tunFd = buildVpnInterface()
-            synchronized(lock) { tun = tunFd }
+            if (!proxyOnly) {
+                AppController.onVpnDetail("Создание VPN-туннеля…")
+                val tunFd = buildVpnInterface()
+                synchronized(lock) { tun = tunFd }
 
-            tunnelExit = null
-            val tt = Thread({
-                val rc = try {
-                    NativeEngine.nativeStartTunnel(NativeEngine.tunnelConfig(PROXY_PORT), tunFd.fd)
-                } catch (t: Throwable) {
-                    Log.e(TAG, "hev tunnel crashed", t)
-                    -99
-                }
-                tunnelExit = rc
-                onTunnelThreadExited(rc)
-            }, "zapret-tunnel")
-            tt.isDaemon = true
-            synchronized(lock) { tunnelThread = tt }
-            tt.start()
+                tunnelExit = null
+                val tt = Thread({
+                    val rc = try {
+                        NativeEngine.nativeStartTunnel(NativeEngine.tunnelConfig(PROXY_PORT), tunFd.fd)
+                    } catch (t: Throwable) {
+                        Log.e(TAG, "hev tunnel crashed", t)
+                        -99
+                    }
+                    tunnelExit = rc
+                    onTunnelThreadExited(rc)
+                }, "zapret-tunnel")
+                tt.isDaemon = true
+                synchronized(lock) { tunnelThread = tt }
+                tt.start()
 
-            try { Thread.sleep(160L) } catch (_: InterruptedException) {}
-            if (isStopRequested()) throw StartAbort(null)
-            val exit = tunnelExit
-            if (exit != null) throw StartAbort("Туннель hev-socks5 не запустился (код $exit)")
-            if (!session.isProxyAlive()) throw StartAbort("Прокси ByeDPI неожиданно завершился")
+                try { Thread.sleep(160L) } catch (_: InterruptedException) {}
+                if (isStopRequested()) throw StartAbort(null)
+                val exit = tunnelExit
+                if (exit != null) throw StartAbort("Туннель hev-socks5 не запустился (код $exit)")
+                if (!session.isProxyAlive()) throw StartAbort("Прокси ByeDPI неожиданно завершился")
+            }
 
             synchronized(lock) {
                 if (stopRequested) throw StartAbort(null)
@@ -256,7 +260,7 @@ class ZapretVpnService : VpnService() {
                 startAfterStop = false
             }
             AppController.onVpnRunning()
-            updateNotification("Обход активен • ${strategy.name}")
+            updateNotification(if (proxyOnly) "Прокси активен • ${strategy.name}" else "Обход активен • ${strategy.name}")
         } catch (abort: StartAbort) {
             cleanupEngine()
             afterCleanup(abort.userMessage)

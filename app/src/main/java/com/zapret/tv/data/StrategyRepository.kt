@@ -57,11 +57,11 @@ class StrategyRepository(private val context: Context, private val prefs: Prefs)
         prefs.selectedStrategy = id
     }
 
-    fun resolveArgs(strategy: Strategy, port: Int): List<String> {
+    fun resolveArgs(strategy: Strategy, port: Int, bindAddress: String = "127.0.0.1"): List<String> {
         val substituted = strategy.args.replace("{sni}", sni.ifBlank { "www.google.com" })
         val args = ArrayList<String>()
         args.add("--ip")
-        args.add("127.0.0.1")
+        args.add(bindAddress)
         args.add("--port")
         args.add(port.toString())
         args.addAll(shellSplit(substituted))

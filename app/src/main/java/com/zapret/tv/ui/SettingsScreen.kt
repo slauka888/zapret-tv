@@ -13,6 +13,11 @@ import com.zapret.tv.MainActivity
 import com.zapret.tv.core.AppController
 import com.zapret.tv.data.UpdateManager
 import com.zapret.tv.services.MaintenanceScheduler
+import com.zapret.tv.services.ZapretVpnService
+import java.net.InetAddress
+import java.net.NetworkInterface
+import java.net.SocketException
+import java.util.Enumeration
 
 class SettingsScreen(activity: MainActivity) : BaseScreen(activity) {
     override val id = ScreenId.SETTINGS
@@ -30,6 +35,7 @@ class SettingsScreen(activity: MainActivity) : BaseScreen(activity) {
     private lateinit var batteryValue: TextView
     private lateinit var donateRow: LinearLayout
     private lateinit var donateValue: TextView
+    private lateinit var proxyValue: TextView
 
     private lateinit var dnsRow: LinearLayout
     private lateinit var ipv6Row: LinearLayout
@@ -43,6 +49,7 @@ class SettingsScreen(activity: MainActivity) : BaseScreen(activity) {
     private lateinit var apkUrlRow: LinearLayout
     private lateinit var batteryRow: LinearLayout
     private lateinit var resetRow: LinearLayout
+    private lateinit var proxyOnlyRow: LinearLayout
 
     private fun valueViewOf(row: LinearLayout): TextView =
         ((row.getChildAt(0) as LinearLayout).getChildAt(1)) as TextView
@@ -142,6 +149,16 @@ class SettingsScreen(activity: MainActivity) : BaseScreen(activity) {
         ) { requestBatteryExemption() }
         content.addView(batteryRow)
         batteryValue = valueViewOf(batteryRow)
+
+        // ------------------------------------------------------------ proxy-only
+        content.addView(sectionTitle("РЕЖИМ РАБОТЫ", top = 14, bottom = 8))
+        proxyOnlyRow = rowCard(
+            "Только прокси (SOCKS5 без VPN)", "",
+            "Запускает ByeDPI SOCKS5 на локальном IP без VpnService/TUN. Подходит для прошивок без диалога VPN. Укажите этот IP:port в настройках прокси на ТВ или других устройствах.",
+            11.5f
+        ) { toggleProxyOnly() }
+        content.addView(proxyOnlyRow)
+        proxyValue = valueViewOf(proxyOnlyRow)
 
         // ------------------------------------------------------------ support
         content.addView(sectionTitle("ПОДДЕРЖКА ПРОЕКТА", top = 14, bottom = 8))
@@ -328,6 +345,21 @@ class SettingsScreen(activity: MainActivity) : BaseScreen(activity) {
         )
     }
 
+    private fun toggleProxyOnly() {
+        val p = AppController.prefs
+        val wasRunning = AppController.vpnState.name == "RUNNING"
+        p.proxyOnly = !p.proxyOnly
+        refresh()
+        proxyOnlyRow.post { proxyOnlyRow.requestFocus() }
+        if (wasRunning) {
+            AppController.stopVpn()
+            AppController.startVpn()
+            AppController.toast(if (p.proxyOnly) "Прокси-режим включён. Обход перезапущен." else "Прокси-режим выключен. Обход перезапущен.")
+        } else {
+            AppController.toast(if (p.proxyOnly) "Прокси-режим включён. Запустите обход, чтобы применить." else "Прокси-режим выключен.")
+        }
+    }
+
     private fun editUrl(title: String, row: LinearLayout, defaultHint: String, isApkManifest: Boolean) {
         val p = AppController.prefs
         val current = when {
@@ -401,5 +433,33 @@ class SettingsScreen(activity: MainActivity) : BaseScreen(activity) {
 
         donateValue.text = if (p.donateShown) "Открыт" else "—"
         donateValue.setTextColor(if (p.donateShown) Pal.ACCENT else Pal.MUTED)
+
+        proxyValue.text = if (p.proxyOnly) lanIpPort() else "ВЫКЛ"
+        proxyValue.setTextColor(if (p.proxyOnly) Pal.ACCENT else Pal.MUTED)
+    }
+
+    /** Локальный LAN-IP + порт прокси для отображения в настройках. */
+    private fun lanIpPort(): String {
+        val port = ZapretVpnService.PROXY_PORT
+        return try {
+            val interfaces: Enumeration<NetworkInterface> = NetworkInterface.getNetworkInterfaces()
+            while (interfaces.hasMoreElements()) {
+                val ni = interfaces.nextElement()
+                if (!ni.isUp || ni.isLoopback) continue
+                val addresses: Enumeration<InetAddress> = ni.inetAddresses
+                while (addresses.hasMoreElements()) {
+                    val addr = addresses.nextElement()
+                    if (!addr.isLoopbackAddress) {
+                        val host = addr.hostAddress
+                        if (host != null && host.contains(".")) {
+                            return "$host:$port"
+                        }
+                    }
+                }
+            }
+            "127.0.0.1:$port"
+        } catch (_: SocketException) {
+            "127.0.0.1:$port"
+        }
     }
 }
