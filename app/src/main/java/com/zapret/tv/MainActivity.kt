@@ -1,0 +1,294 @@
+package com.zapret.tv
+
+import android.Manifest
+import android.app.Activity
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.net.VpnService
+import android.os.Build
+import android.os.Bundle
+import android.provider.Settings
+import android.view.View
+import android.view.WindowInsets
+import android.view.WindowInsetsController
+import android.widget.FrameLayout
+import android.widget.Toast
+import com.zapret.tv.core.AppController
+import com.zapret.tv.ui.BaseScreen
+import com.zapret.tv.ui.DashboardScreen
+import com.zapret.tv.ui.ScreenId
+import com.zapret.tv.ui.ServicesScreen
+import com.zapret.tv.ui.SettingsScreen
+import com.zapret.tv.ui.StrategiesScreen
+import com.zapret.tv.ui.TrafficScreen
+import com.zapret.tv.ui.UpdatesScreen
+import com.zapret.tv.ui.dismissActiveDialog
+import com.zapret.tv.ui.isDialogActive
+
+class MainActivity : Activity(), AppController.Listener {
+
+    companion object {
+        private const val REQ_VPN = 4101
+        private const val REQ_POST_NOTIFICATIONS = 4102
+        private const val KEY_STACK = "nav_stack"
+    }
+
+    private lateinit var container: FrameLayout
+    private val stack = ArrayList<ScreenId>()
+    private var screen: BaseScreen? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        container = FrameLayout(this).apply {
+            setBackgroundColor(0xFF070B14.toInt())
+        }
+        setContentView(container, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
+        ))
+        val restored = savedInstanceState?.getStringArrayList(KEY_STACK).orEmpty()
+            .mapNotNull { name -> try { ScreenId.valueOf(name) } catch (_: Exception) { null } }
+        if (restored.isEmpty()) stack.add(ScreenId.DASHBOARD) else stack.addAll(restored)
+        render()
+
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            try {
+                requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQ_POST_NOTIFICATIONS)
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        AppController.addListener(this)
+        AppController.maybeAutoUpdateOnLaunch()
+        AppController.consumePendingAutoTest()
+        screen?.refresh()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        enterImmersive()
+        screen?.refresh()
+    }
+
+    override fun onStop() {
+        AppController.removeListener(this)
+        super.onStop()
+    }
+
+    override fun onDestroy() {
+        dismissActiveDialog()
+        super.onDestroy()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putStringArrayList(KEY_STACK, ArrayList(stack.map { it.name }))
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) enterImmersive()
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onBackPressed() {
+        if (isDialogActive()) {
+            dismissActiveDialog()
+            return
+        }
+        if (stack.size > 1) {
+            goBack()
+        } else {
+            super.onBackPressed()
+        }
+    }
+
+    // ------------------------------------------------------------ navigation
+
+    private fun createScreen(id: ScreenId): BaseScreen = when (id) {
+        ScreenId.DASHBOARD -> DashboardScreen(this)
+        ScreenId.SERVICES -> ServicesScreen(this)
+        ScreenId.STRATEGIES -> StrategiesScreen(this)
+        ScreenId.TRAFFIC -> TrafficScreen(this)
+        ScreenId.UPDATES -> UpdatesScreen(this)
+        ScreenId.SETTINGS -> SettingsScreen(this)
+    }
+
+    private fun render() {
+        dismissActiveDialog()
+        val old = screen
+        old?.onHidden()
+        val id = stack.lastOrNull() ?: ScreenId.DASHBOARD
+        val next = createScreen(id)
+        screen = next
+        container.removeAllViews()
+        val view = next.build()
+        container.addView(view, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
+        ))
+        next.onShown()
+        container.post {
+            if (screen === next) next.requestInitialFocus()
+        }
+    }
+
+    fun navigate(id: ScreenId) {
+        if (stack.lastOrNull() == id) return
+        stack.add(id)
+        render()
+    }
+
+    fun goBack() {
+        dismissActiveDialog()
+        if (stack.size > 1) {
+            stack.removeAt(stack.size - 1)
+            render()
+        } else {
+            finish()
+        }
+    }
+
+    // ------------------------------------------------------------ actions used by screens
+
+    fun toggleVpn() {
+        when (AppController.vpnState) {
+            AppController.VpnState.RUNNING, AppController.VpnState.STARTING -> AppController.stopVpn()
+            AppController.VpnState.STOPPING -> AppController.toast("Подождите, VPN останавливается…")
+            AppController.VpnState.STOPPED -> {
+                if (AppController.testing) {
+                    AppController.toast("Идёт автотест стратегий — дождитесь завершения или остановите его")
+                    return
+                }
+                startVpnWithConsent()
+            }
+        }
+    }
+
+    private fun startVpnWithConsent() {
+        val prepareIntent = try { VpnService.prepare(this) } catch (_: Throwable) { null }
+        if (prepareIntent != null) {
+            try {
+                startActivityForResult(prepareIntent, REQ_VPN)
+            } catch (t: Throwable) {
+                AppController.toast("Не удалось открыть запрос разрешения VPN: ${t.message}")
+            }
+        } else {
+            AppController.startVpn()
+        }
+    }
+
+    @Deprecated("Activity result API is not available without AndroidX; this still works on all supported versions.")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_VPN) {
+            if (resultCode == Activity.RESULT_OK) {
+                AppController.startVpn()
+            } else {
+                AppController.toast("Без разрешения VPN DPI-обход не запустится")
+            }
+        }
+    }
+
+    /** Jump to the strategies screen and (re)start the auto-test. */
+    fun openAutoTest() {
+        dismissActiveDialog()
+        val alreadyTesting = AppController.testing
+        navigate(ScreenId.STRATEGIES)
+        if (!alreadyTesting) {
+            container.post { AppController.startAutoTest() }
+        }
+    }
+
+    fun installApkUpdate() {
+        val file = AppController.updates.apkFile
+        if (!file.exists() || file.length() < 100 * 1024) {
+            AppController.toast("APK ещё не скачан")
+            return
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {
+            AppController.toast("Разрешите установку неизвестных приложений для Zapret TV и вернитесь")
+            try {
+                startActivity(Intent(
+                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:$packageName")
+                ))
+            } catch (_: Throwable) {
+                try {
+                    startActivity(Intent(Settings.ACTION_SECURITY_SETTINGS))
+                } catch (_: Throwable) {
+                }
+            }
+            return
+        }
+        val uri = Uri.Builder()
+            .scheme("content")
+            .authority("$packageName.apkprovider")
+            .appendPath("update.apk")
+            .build()
+        try {
+            grantUriPermission("com.android.packageinstaller", uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        } catch (_: Throwable) {
+        }
+        try {
+            grantUriPermission("com.google.android.packageinstaller", uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        } catch (_: Throwable) {
+        }
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, "application/vnd.android.package-archive")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        try {
+            startActivity(intent)
+        } catch (t: Throwable) {
+            AppController.toast("Не удалось открыть установщик: ${t.message}")
+        }
+    }
+
+    // ------------------------------------------------------------ AppController.Listener
+
+    override fun onAppChanged() {
+        if (isFinishing || isDestroyed) return
+        try {
+            screen?.refresh()
+        } catch (_: Throwable) {
+        }
+    }
+
+    override fun onToast(message: String) {
+        if (isFinishing || isDestroyed) return
+        try {
+            Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+        } catch (_: Throwable) {
+        }
+    }
+
+    // ------------------------------------------------------------ system UI
+
+    private fun enterImmersive() {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                window.setDecorFitsSystemWindows(false)
+                window.insetsController?.let { c ->
+                    c.hide(WindowInsets.Type.systemBars())
+                    c.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                }
+            } else {
+                @Suppress("DEPRECATION")
+                window.decorView.systemUiVisibility = (
+                        View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                                or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                                or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                                or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                                or View.SYSTEM_UI_FLAG_FULLSCREEN
+                                or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                        )
+            }
+        } catch (_: Throwable) {
+        }
+    }
+}

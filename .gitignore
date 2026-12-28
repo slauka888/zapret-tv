@@ -1,0 +1,54 @@
+# Built application files
+*.apk
+*.aab
+
+# Dalvik/ART VM
+*.dex
+
+# Java class files
+*.class
+
+# Generated output
+bin/
+gen/
+out/
+
+# Gradle
+.gradle/
+build/
+
+# Local SDK configuration (machine-specific)
+local.properties
+
+# ProGuard
+proguard/
+
+# Android Studio / IntelliJ
+.idea/
+*.iml
+*.ipr
+*.iws
+
+# External native build (NDK/CMake)
+.externalNativeBuild/
+.cxx/
+
+# Logs
+*.log
+
+# Release signing keystore — contains passwords, NEVER commit publicly
+signing/
+*.jks
+*.keystore
+keystore.properties
+
+# Release artifacts: shipped via GitHub Releases, not via git
+dist/
+!dist/update.json.example
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Reference snapshots of external projects (separate git repos, not committed here)
+_ref/

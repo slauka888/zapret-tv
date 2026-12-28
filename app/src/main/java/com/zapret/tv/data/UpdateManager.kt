@@ -1,0 +1,421 @@
+package com.zapret.tv.data
+
+import android.content.Context
+import com.zapret.tv.BuildConfig
+import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
+
+data class ApkInfo(
+    val versionCode: Int,
+    val versionName: String,
+    val url: String,
+    val notes: String
+)
+
+data class UpdateReport(
+    val listsChanged: Int,
+    val sitesChanged: Int,
+    val strategiesChanged: Boolean,
+    val strategyCount: Int,
+    val apkInfo: ApkInfo?,
+    val errors: List<String>,
+    val summary: String
+)
+
+/**
+ * Downloads Flowseal lists, ByeDPIAndroid site/strategy lists and the optional
+ * APK self-update manifest. All content is cached in filesDir with the bundled
+ * assets as fallback.
+ */
+class UpdateManager(
+    private val context: Context,
+    private val prefs: Prefs,
+    private val strategies: StrategyRepository
+) {
+    companion object {
+        const val DEFAULT_LISTS_BASE = "https://raw.githubusercontent.com/Flowseal/zapret-discord-youtube/main/lists/"
+        const val DEFAULT_STRATEGIES_URL = "https://raw.githubusercontent.com/romanvht/ByeDPIAndroid/master/app/src/main/assets/proxytest_strategies.list"
+        const val DEFAULT_SITES_BASE = "https://raw.githubusercontent.com/romanvht/ByeDPIAndroid/master/app/src/main/assets/"
+        val LIST_FILES = listOf("list-google.txt", "list-general.txt", "list-exclude.txt", "ipset-exclude.txt")
+        val SITE_NAMES = listOf("youtube", "googlevideo", "discord", "telegram", "cloudflare", "social", "general")
+
+        fun isNewerVersion(remote: String, current: String): Boolean {
+            if (remote.isBlank()) return false
+            val a = versionParts(remote)
+            val b = versionParts(current)
+            val n = maxOf(a.size, b.size)
+            for (i in 0 until n) {
+                val x = a.getOrElse(i) { 0 }
+                val y = b.getOrElse(i) { 0 }
+                if (x != y) return x > y
+            }
+            return false
+        }
+
+        private fun versionParts(v: String): List<Int> =
+            Regex("\\d+").findAll(v).map { it.value.toIntOrNull() ?: 0 }.toList()
+    }
+
+    data class FetchResult(val bytes: ByteArray?, val status: Int, val error: String?)
+
+    @Volatile var checking: Boolean = false
+        private set
+    @Volatile var lastReport: UpdateReport? = null
+        private set
+    @Volatile var apkInfo: ApkInfo? = null
+        private set
+    @Volatile var apkMessage: String = ""
+        private set
+    @Volatile var downloading: Boolean = false
+        private set
+    @Volatile var downloadProgress: Int = -1
+        private set
+    @Volatile var downloadMessage: String = ""
+        private set
+    @Volatile var downloadError: String? = null
+        private set
+    @Volatile var lastCheckTime: Long = 0L
+        private set
+
+    private val listsDir: File get() = File(context.filesDir, "lists")
+    private val sitesDir: File get() = File(context.filesDir, "sites")
+    private val updatesDir: File get() = File(context.filesDir, "updates")
+    private val strategiesSourceFile: File get() = File(context.filesDir, "strategies_remote_source.txt")
+
+    val apkFile: File get() = File(updatesDir, "update.apk")
+
+    init {
+        ensureDirs()
+        // If the downloaded APK matches the currently installed version, drop it.
+        if (apkFile.exists() && prefs.apkReadyVersion == BuildConfig.VERSION_NAME) {
+            try { apkFile.delete() } catch (_: Exception) {}
+            prefs.apkReadyVersion = ""
+        }
+    }
+
+    private fun ensureDirs() {
+        listsDir.mkdirs()
+        sitesDir.mkdirs()
+        updatesDir.mkdirs()
+    }
+
+    fun fetch(url: String, timeoutMs: Int = 12000, maxBytes: Int = 3_000_000): FetchResult {
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = URL(url).openConnection() as HttpURLConnection
+            conn.requestMethod = "GET"
+            conn.connectTimeout = timeoutMs
+            conn.readTimeout = timeoutMs
+            conn.instanceFollowRedirects = true
+            conn.useCaches = false
+            conn.setRequestProperty("User-Agent", "ZapretTV/" + BuildConfig.VERSION_NAME)
+            conn.setRequestProperty("Accept", "*/*")
+            val code = conn.responseCode
+            if (code !in 200..299) {
+                return FetchResult(null, code, "HTTP $code")
+            }
+            val out = java.io.ByteArrayOutputStream()
+            conn.inputStream.use { input ->
+                val buf = ByteArray(16384)
+                var total = 0
+                while (true) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    total += n
+                    if (total > maxBytes) return FetchResult(null, code, "ответ слишком большой")
+                    out.write(buf, 0, n)
+                }
+            }
+            FetchResult(out.toByteArray(), code, null)
+        } catch (t: Throwable) {
+            FetchResult(null, 0, t.message ?: t.javaClass.simpleName)
+        } finally {
+            try { conn?.disconnect() } catch (_: Exception) {}
+        }
+    }
+
+    private fun looksLikeText(bytes: ByteArray): Boolean {
+        if (bytes.isEmpty()) return false
+        val head = String(bytes, 0, minOf(bytes.size, 512), Charsets.UTF_8).trimStart().lowercase()
+        return !(head.startsWith("<!doctype") || head.startsWith("<html"))
+    }
+
+    /** Perform a full content update check. Blocking; call from a worker thread. */
+    fun checkAll(checkApk: Boolean = true): UpdateReport {
+        checking = true
+        val errors = ArrayList<String>()
+        var listsChanged = 0
+        var sitesChanged = 0
+        var strategiesChanged = false
+        var strategyCount = strategies.strategies.size
+        val now = System.currentTimeMillis()
+        val listsBase = prefs.listsBaseUrl.ifBlank { DEFAULT_LISTS_BASE }.let { if (it.endsWith("/")) it else "$it/" }
+        val sitesBase = prefs.sitesBaseUrl.ifBlank { DEFAULT_SITES_BASE }.let { if (it.endsWith("/")) it else "$it/" }
+        val strategiesUrl = prefs.strategiesUrl.ifBlank { DEFAULT_STRATEGIES_URL }
+
+        try {
+            ensureDirs()
+            // 1. Flowseal host lists
+            for (name in LIST_FILES) {
+                val res = fetch(listsBase + name)
+                val bytes = res.bytes
+                if (bytes == null) {
+                    if (res.status != 404) errors.add("$name: ${res.error}")
+                    continue
+                }
+                if (!looksLikeText(bytes) || bytes.size > 2_000_000) {
+                    errors.add("$name: не похоже на список")
+                    continue
+                }
+                val file = File(listsDir, name)
+                val old = if (file.exists()) try { file.readText(Charsets.UTF_8) } catch (_: Exception) { null } else null
+                val text = String(bytes, Charsets.UTF_8)
+                if (old == null || old != text) {
+                    file.writeText(text, Charsets.UTF_8)
+                    listsChanged++
+                }
+            }
+            if (listsChanged > 0) prefs.listsUpdatedAt = now
+
+            // 2. Site lists used by the strategy tester
+            for (name in SITE_NAMES) {
+                val res = fetch(sitesBase + "proxytest_$name.sites")
+                val bytes = res.bytes
+                if (bytes == null) {
+                    if (res.status != 404) errors.add("proxytest_$name.sites: ${res.error}")
+                    continue
+                }
+                if (!looksLikeText(bytes) || bytes.size > 500_000) continue
+                val text = String(bytes, Charsets.UTF_8)
+                val lines = text.lineSequence().map { it.trim() }.filter { it.isNotEmpty() && !it.startsWith("#") }.toList()
+                if (lines.isEmpty()) continue
+                val file = File(sitesDir, "$name.sites")
+                val old = if (file.exists()) try { file.readText(Charsets.UTF_8) } catch (_: Exception) { null } else null
+                if (old == null || old != text) {
+                    file.writeText(text, Charsets.UTF_8)
+                    sitesChanged++
+                }
+            }
+            if (sitesChanged > 0) prefs.sitesUpdatedAt = now
+
+            // 3. Strategy list
+            val sres = fetch(strategiesUrl)
+            val sbytes = sres.bytes
+            if (sbytes == null) {
+                errors.add("стратегии: ${sres.error}")
+            } else if (looksLikeText(sbytes) && sbytes.size > 8) {
+                val text = String(sbytes, Charsets.UTF_8)
+                val oldSource = if (strategiesSourceFile.exists()) try { strategiesSourceFile.readText(Charsets.UTF_8) } catch (_: Exception) { "" } else ""
+                if (oldSource.trim() != text.trim()) {
+                    val count = strategies.updateFromContent(text, now)
+                    if (count > 0) {
+                        strategiesSourceFile.writeText(text, Charsets.UTF_8)
+                        strategiesChanged = true
+                        strategyCount = count
+                        prefs.strategiesUpdatedAt = now
+                    } else {
+                        errors.add("стратегии: не удалось разобрать список")
+                    }
+                }
+            } else {
+                errors.add("стратегии: не похоже на список")
+            }
+
+            // 4. APK self-update manifest (optional)
+            if (checkApk) checkApkManifest()
+        } catch (t: Throwable) {
+            errors.add(t.message ?: "неизвестная ошибка")
+        } finally {
+            checking = false
+        }
+
+        val summary = buildString {
+            val parts = ArrayList<String>()
+            if (listsChanged > 0) parts.add("списки: обновлено $listsChanged")
+            if (sitesChanged > 0) parts.add("цели: обновлено $sitesChanged")
+            if (strategiesChanged) parts.add("стратегии: обновлено ($strategyCount)")
+            if (parts.isEmpty() && errors.isEmpty()) parts.add("всё актуально")
+            append(parts.joinToString(" • "))
+            if (errors.isNotEmpty()) append(" • ошибки: ").append(errors.take(2).joinToString("; "))
+        }
+        val report = UpdateReport(listsChanged, sitesChanged, strategiesChanged, strategyCount, apkInfo, errors, summary)
+        lastReport = report
+        lastCheckTime = now
+        prefs.lastAutoUpdate = now
+        return report
+    }
+
+    /** Fetch and parse the configured APK manifest; sets apkInfo if newer. */
+    fun checkApkManifest(): ApkInfo? {
+        val url = prefs.apkManifestUrl.trim()
+        if (url.isEmpty()) {
+            apkInfo = null
+            apkMessage = "URL манифеста обновлений не задан (Настройки → Обновления)"
+            return null
+        }
+        val res = fetch(url, timeoutMs = 10000, maxBytes = 512_000)
+        val bytes = res.bytes
+        if (bytes == null) {
+            apkInfo = null
+            apkMessage = "Не удалось проверить обновление APK: ${res.error}"
+            return null
+        }
+        return try {
+            val root = JSONObject(String(bytes, Charsets.UTF_8))
+            val info = if (root.has("apkUrl")) {
+                ApkInfo(
+                    versionCode = root.optInt("versionCode", 0),
+                    versionName = root.optString("versionName").trim().ifEmpty { root.optString("version") },
+                    url = root.optString("apkUrl"),
+                    notes = root.optString("notes")
+                )
+            } else {
+                // GitHub Releases API: /repos/<owner>/<repo>/releases/latest
+                val tag = root.optString("tag_name").trim().trimStart('v', 'V')
+                var apkUrl = ""
+                val assets = root.optJSONArray("assets")
+                if (assets != null) {
+                    for (i in 0 until assets.length()) {
+                        val a = assets.optJSONObject(i) ?: continue
+                        val n = a.optString("name")
+                        if (n.endsWith(".apk", ignoreCase = true)) {
+                            apkUrl = a.optString("browser_download_url")
+                            break
+                        }
+                    }
+                }
+                ApkInfo(
+                    versionCode = 0,
+                    versionName = tag,
+                    url = apkUrl,
+                    notes = root.optString("body")
+                )
+            }
+            if (info.url.isBlank()) {
+                apkInfo = null
+                apkMessage = "В манифесте нет ссылки на APK"
+                null
+            } else {
+                val newer = if (info.versionCode > 0) info.versionCode > BuildConfig.VERSION_CODE
+                else isNewerVersion(info.versionName, BuildConfig.VERSION_NAME)
+                if (newer) {
+                    apkInfo = info
+                    apkMessage = "Доступна версия ${info.versionName.ifBlank { info.versionCode.toString() }}"
+                    info
+                } else {
+                    apkInfo = null
+                    apkMessage = "Установлена последняя версия"
+                    null
+                }
+            }
+        } catch (t: Throwable) {
+            apkInfo = null
+            apkMessage = "Ошибка разбора манифеста: ${t.message}"
+            null
+        }
+    }
+
+    fun prepareDownload() {
+        downloadError = null
+        downloadProgress = 0
+        downloadMessage = "Подготовка загрузки…"
+    }
+
+    fun noteCancelling() {
+        downloadMessage = "Отмена загрузки…"
+    }
+
+    /** Download APK synchronously; call from worker thread. */
+    fun downloadApk(info: ApkInfo, cancelled: () -> Boolean = { false }): Boolean {
+        if (downloading) return false
+        downloading = true
+        downloadProgress = 0
+        downloadMessage = "Подключение…"
+        downloadError = null
+        val part = File(updatesDir, "update.apk.part")
+        var conn: HttpURLConnection? = null
+        try {
+            ensureDirs()
+            if (part.exists()) part.delete()
+            conn = URL(info.url).openConnection() as HttpURLConnection
+            conn.requestMethod = "GET"
+            conn.connectTimeout = 15000
+            conn.readTimeout = 20000
+            conn.instanceFollowRedirects = true
+            conn.useCaches = false
+            conn.setRequestProperty("User-Agent", "ZapretTV/" + BuildConfig.VERSION_NAME)
+            conn.setRequestProperty("Accept", "application/vnd.android.package-archive,*/*")
+            val code = conn.responseCode
+            if (code !in 200..299) throw IllegalStateException("HTTP $code")
+            val total = conn.contentLengthLong
+            conn.inputStream.use { input ->
+                FileOutputStream(part).use { out ->
+                    val buf = ByteArray(65536)
+                    var done = 0L
+                    var lastPercent = -1
+                    while (true) {
+                        if (cancelled()) {
+                            downloadMessage = "Загрузка отменена"
+                            downloadProgress = -1
+                            return false
+                        }
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        out.write(buf, 0, n)
+                        done += n
+                        if (total > 0) {
+                            val pct = ((done * 100) / total).toInt().coerceIn(0, 100)
+                            if (pct != lastPercent) {
+                                lastPercent = pct
+                                downloadProgress = pct
+                                downloadMessage = "Загрузка… $pct% (${done / 1024} КБ)"
+                            }
+                        } else {
+                            downloadMessage = "Загрузка… ${done / 1024} КБ"
+                        }
+                        if (done > 300L * 1024 * 1024) throw IllegalStateException("Файл слишком большой")
+                    }
+                }
+            }
+            // Validate minimal ZIP header ("PK\u0003\u0004").
+            val header = ByteArray(4)
+            java.io.FileInputStream(part).use { it.read(header) }
+            if (header[0] != 'P'.code.toByte() || header[1] != 'K'.code.toByte()) {
+                throw IllegalStateException("Файл не является APK")
+            }
+            if (part.length() < 100 * 1024) throw IllegalStateException("APK слишком маленький")
+            val target = apkFile
+            if (target.exists()) target.delete()
+            if (!part.renameTo(target)) {
+                part.copyTo(target, overwrite = true)
+                part.delete()
+            }
+            prefs.apkReadyVersion = info.versionName.ifBlank { info.versionCode.toString() }
+            prefs.apkReadyNotes = info.notes
+            downloadProgress = 100
+            downloadMessage = "APK готов к установке"
+            return true
+        } catch (t: Throwable) {
+            try { if (part.exists()) part.delete() } catch (_: Exception) {}
+            downloadError = t.message ?: "ошибка загрузки"
+            downloadMessage = "Ошибка загрузки: ${downloadError}"
+            downloadProgress = -1
+            return false
+        } finally {
+            try { conn?.disconnect() } catch (_: Exception) {}
+            downloading = false
+        }
+    }
+
+    fun deleteDownloadedApk() {
+        try { if (apkFile.exists()) apkFile.delete() } catch (_: Exception) {}
+        prefs.apkReadyVersion = ""
+        prefs.apkReadyNotes = ""
+        downloadProgress = -1
+        downloadMessage = ""
+        downloadError = null
+    }
+}

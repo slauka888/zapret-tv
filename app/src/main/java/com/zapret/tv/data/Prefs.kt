@@ -1,0 +1,97 @@
+package com.zapret.tv.data
+
+import android.content.Context
+import android.content.SharedPreferences
+
+class Prefs(context: Context) {
+    private val sp: SharedPreferences = context.getSharedPreferences("zapret_tv", Context.MODE_PRIVATE)
+
+    var selectedStrategy: String
+        get() = sp.getString("strategy", "flowseal") ?: "flowseal"
+        set(value) = sp.edit().putString("strategy", value).apply()
+
+    var enabledServices: Set<String>
+        get() = sp.getStringSet("enabled_services", null)
+            ?: setOf("youtube", "discord", "telegram", "google", "cloudflare", "social")
+        set(value) = sp.edit().putStringSet("enabled_services", HashSet(value)).apply()
+
+    var customServicesJson: String
+        get() = sp.getString("custom_services", "[]") ?: "[]"
+        set(value) = sp.edit().putString("custom_services", value).apply()
+
+    var dns: String
+        get() = sp.getString("dns", "1.1.1.1")?.takeIf { it.isNotBlank() } ?: "1.1.1.1"
+        set(value) = sp.edit().putString("dns", value.trim()).apply()
+
+    var ipv6: Boolean
+        get() = sp.getBoolean("ipv6", false)
+        set(value) = sp.edit().putBoolean("ipv6", value).apply()
+
+    var autoStart: Boolean
+        get() = sp.getBoolean("auto_start", false)
+        set(value) = sp.edit().putBoolean("auto_start", value).apply()
+
+    var autoUpdate: Boolean
+        get() = sp.getBoolean("auto_update", true)
+        set(value) = sp.edit().putBoolean("auto_update", value).apply()
+
+    var autoTest: Boolean
+        get() = sp.getBoolean("auto_test", false)
+        set(value) = sp.edit().putBoolean("auto_test", value).apply()
+
+    var pendingAutoTest: Boolean
+        get() = sp.getBoolean("pending_auto_test", false)
+        set(value) = sp.edit().putBoolean("pending_auto_test", value).apply()
+
+    var testTimeoutMs: Int
+        get() = sp.getInt("test_timeout", 2200)
+        set(value) = sp.edit().putInt("test_timeout", value).apply()
+
+    var listsBaseUrl: String
+        get() = sp.getString("lists_base_url", "") ?: ""
+        set(value) = sp.edit().putString("lists_base_url", value.trim()).apply()
+
+    var strategiesUrl: String
+        get() = sp.getString("strategies_url", "") ?: ""
+        set(value) = sp.edit().putString("strategies_url", value.trim()).apply()
+
+    var sitesBaseUrl: String
+        get() = sp.getString("sites_base_url", "") ?: ""
+        set(value) = sp.edit().putString("sites_base_url", value.trim()).apply()
+
+    var apkManifestUrl: String
+        get() = sp.getString("apk_manifest_url", "") ?: ""
+        set(value) = sp.edit().putString("apk_manifest_url", value.trim()).apply()
+
+    var listsUpdatedAt: Long
+        get() = sp.getLong("lists_updated_at", 0L)
+        set(value) = sp.edit().putLong("lists_updated_at", value).apply()
+
+    var strategiesUpdatedAt: Long
+        get() = sp.getLong("strategies_updated_at", 0L)
+        set(value) = sp.edit().putLong("strategies_updated_at", value).apply()
+
+    var sitesUpdatedAt: Long
+        get() = sp.getLong("sites_updated_at", 0L)
+        set(value) = sp.edit().putLong("sites_updated_at", value).apply()
+
+    var lastAutoUpdate: Long
+        get() = sp.getLong("last_auto_update", 0L)
+        set(value) = sp.edit().putLong("last_auto_update", value).apply()
+
+    var lastTestAt: Long
+        get() = sp.getLong("last_test_at", 0L)
+        set(value) = sp.edit().putLong("last_test_at", value).apply()
+
+    var lastTestSummary: String
+        get() = sp.getString("last_test_summary", "") ?: ""
+        set(value) = sp.edit().putString("last_test_summary", value).apply()
+
+    var apkReadyVersion: String
+        get() = sp.getString("apk_ready_version", "") ?: ""
+        set(value) = sp.edit().putString("apk_ready_version", value).apply()
+
+    var apkReadyNotes: String
+        get() = sp.getString("apk_ready_notes", "") ?: ""
+        set(value) = sp.edit().putString("apk_ready_notes", value).apply()
+}

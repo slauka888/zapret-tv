@@ -1,0 +1,2 @@
+-keep class com.zapret.tv.core.NativeEngine { *; }
+-keepclasseswithmembernames class * { native <methods>; }

@@ -1,0 +1,335 @@
+package com.zapret.tv.ui
+
+import android.text.InputType
+import android.view.View
+import android.view.ViewGroup
+import android.widget.LinearLayout
+import android.widget.TextView
+import com.zapret.tv.BuildConfig
+import com.zapret.tv.MainActivity
+import com.zapret.tv.core.AppController
+import com.zapret.tv.data.UpdateManager
+import com.zapret.tv.services.MaintenanceScheduler
+
+class SettingsScreen(activity: MainActivity) : BaseScreen(activity) {
+    override val id = ScreenId.SETTINGS
+
+    private lateinit var dnsValue: TextView
+    private lateinit var ipv6Value: TextView
+    private lateinit var autoStartValue: TextView
+    private lateinit var autoUpdateValue: TextView
+    private lateinit var autoTestValue: TextView
+    private lateinit var timeoutValue: TextView
+    private lateinit var listsUrlValue: TextView
+    private lateinit var strategiesUrlValue: TextView
+    private lateinit var sitesUrlValue: TextView
+    private lateinit var apkUrlValue: TextView
+
+    private lateinit var dnsRow: LinearLayout
+    private lateinit var ipv6Row: LinearLayout
+    private lateinit var autoStartRow: LinearLayout
+    private lateinit var autoUpdateRow: LinearLayout
+    private lateinit var autoTestRow: LinearLayout
+    private lateinit var timeoutRow: LinearLayout
+    private lateinit var listsUrlRow: LinearLayout
+    private lateinit var strategiesUrlRow: LinearLayout
+    private lateinit var sitesUrlRow: LinearLayout
+    private lateinit var apkUrlRow: LinearLayout
+    private lateinit var resetRow: LinearLayout
+
+    private fun valueViewOf(row: LinearLayout): TextView =
+        ((row.getChildAt(0) as LinearLayout).getChildAt(1)) as TextView
+
+    override fun build(): View {
+        val root = baseRoot()
+        root.addView(headerRow("Настройки", "Сеть, обслуживание, источники обновлений"))
+        val (scroll, content) = scrollColumn()
+        root.addView(scroll)
+
+        // ------------------------------------------------------------ network
+        content.addView(sectionTitle("СЕТЬ И VPN", top = 4, bottom = 8))
+        dnsRow = rowCard(
+            "DNS-сервер", "",
+            "Используется в VPN-туннеле. По умолчанию 1.1.1.1. Изменение перезапускает активный VPN.",
+            11.5f
+        ) { editDns() }
+        dnsValue = valueViewOf(dnsRow)
+        content.addView(dnsRow)
+
+        ipv6Row = rowCard(
+            "IPv6 в туннеле", "",
+            "Выдавать адрес fd00::1 и маршрут ::/0. Включайте, только если провайдер реально даёт IPv6 и нужны IPv6-ресурсы.",
+            11.5f
+        ) {
+            val p = AppController.prefs
+            p.ipv6 = !p.ipv6
+            applyNetworkChange()
+        }
+        ipv6Value = valueViewOf(ipv6Row)
+        content.addView(ipv6Row)
+
+        autoStartRow = rowCard(
+            "Автозапуск при включении ТВ", "",
+            "Запускать DPI-обход после загрузки Android TV (BootReceiver). Разрешение VPN должно быть уже выдано.",
+            11.5f
+        ) {
+            val p = AppController.prefs
+            p.autoStart = !p.autoStart
+            AppController.toast(if (p.autoStart) "Автозапуск включён" else "Автозапуск выключен")
+            refresh()
+        }
+        autoStartValue = valueViewOf(autoStartRow)
+        content.addView(autoStartRow)
+
+        // ------------------------------------------------------------ maintenance
+        content.addView(sectionTitle("ОБСЛУЖИВАНИЕ", top = 14, bottom = 8))
+        autoUpdateRow = rowCard(
+            "Автообновление", "",
+            "Каждые 12 часов обновлять списки Flowseal, стратегии, цели тестов и проверять манифест APK. Работает при наличии сети.",
+            11.5f
+        ) {
+            val p = AppController.prefs
+            p.autoUpdate = !p.autoUpdate
+            MaintenanceScheduler.sync(activity)
+            AppController.toast(if (p.autoUpdate) "Автообновление включено" else "Автообновление выключено")
+            refresh()
+        }
+        autoUpdateValue = valueViewOf(autoUpdateRow)
+        content.addView(autoUpdateRow)
+
+        autoTestRow = rowCard(
+            "Плановый автотест стратегий", "",
+            "Во время планового обслуживания (каждые 12 ч) перепроверять все стратегии и выбирать лучшую. Если VPN активен, тест выполнится при следующем запуске приложения.",
+            11.5f
+        ) {
+            val p = AppController.prefs
+            p.autoTest = !p.autoTest
+            MaintenanceScheduler.sync(activity)
+            AppController.toast(if (p.autoTest) "Плановый автотест включён" else "Плановый автотест выключен")
+            refresh()
+        }
+        autoTestValue = valueViewOf(autoTestRow)
+        content.addView(autoTestRow)
+
+        timeoutRow = rowCard(
+            "Таймаут проверки в автотесте", "",
+            "Сколько ждать ответа на одну проверяемую цель. Меньше — быстрее перебор, больше — надёжнее на медленном канале.",
+            11.5f
+        ) { pickTimeout() }
+        timeoutValue = valueViewOf(timeoutRow)
+        content.addView(timeoutRow)
+
+        resetRow = rowCard(
+            "Результаты автотеста", "сбросить",
+            "Очистить накопленные оценки стратегий и сводку последнего теста. Сами стратегии и настройки останутся.",
+            11.5f
+        ) { confirmResetTests() }
+        content.addView(resetRow)
+
+        // ------------------------------------------------------------ sources
+        content.addView(sectionTitle("ИСТОЧНИКИ ОБНОВЛЕНИЙ", top = 14, bottom = 8))
+        listsUrlRow = rowCard(
+            "Списки доменов (база URL)", "",
+            "По умолчанию:\n${UpdateManager.DEFAULT_LISTS_BASE}\nОжидаются файлы list-google.txt, list-general.txt, list-exclude.txt, ipset-exclude.txt. Пусто — значение по умолчанию.",
+            11f
+        ) { editUrl("База списков доменов", listsUrlRow, UpdateManager.DEFAULT_LISTS_BASE, isApkManifest = false) }
+        listsUrlValue = valueViewOf(listsUrlRow)
+        content.addView(listsUrlRow)
+
+        strategiesUrlRow = rowCard(
+            "Список стратегий (URL)", "",
+            "По умолчанию:\n${UpdateManager.DEFAULT_STRATEGIES_URL}\nПодходит сырой список ByeDPIAndroid или JSON {\"sni\":\"…\",\"strategies\":[{id,name,args,note}]}. Пусто — по умолчанию.",
+            11f
+        ) { editUrl("URL списка стратегий", strategiesUrlRow, UpdateManager.DEFAULT_STRATEGIES_URL, isApkManifest = false) }
+        strategiesUrlValue = valueViewOf(strategiesUrlRow)
+        content.addView(strategiesUrlRow)
+
+        sitesUrlRow = rowCard(
+            "Цели автотеста (база URL)", "",
+            "По умолчанию:\n${UpdateManager.DEFAULT_SITES_BASE}\nОжидаются proxytest_youtube.sites, proxytest_discord.sites и т.д. Пусто — встроенные наборы.",
+            11f
+        ) { editUrl("База целей автотеста", sitesUrlRow, UpdateManager.DEFAULT_SITES_BASE, isApkManifest = false) }
+        sitesUrlValue = valueViewOf(sitesUrlRow)
+        content.addView(sitesUrlRow)
+
+        apkUrlRow = rowCard(
+            "Манифест обновления APK (URL)", "",
+            "JSON: {\"versionCode\":2,\"versionName\":\"1.1.0\",\"apkUrl\":\"https://…/zapret-tv.apk\",\"notes\":\"…\"} или ссылка GitHub API …/releases/latest. Пусто — самообновление APK выключено.",
+            11f
+        ) { editUrl("URL манифеста APK", apkUrlRow, "", isApkManifest = true) }
+        apkUrlValue = valueViewOf(apkUrlRow)
+        content.addView(apkUrlRow)
+
+        // ------------------------------------------------------------ about
+        content.addView(sectionTitle("О ПРИЛОЖЕНИИ", top = 14, bottom = 8))
+        val about = flatCard(activity, 16f, 16).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = activity.dp(10) }
+        }
+        about.addView(text(
+            activity,
+            "Zapret TV ${BuildConfig.VERSION_NAME} (код ${BuildConfig.VERSION_CODE})",
+            14f, Pal.TEXT, bold = true
+        ))
+        about.addView(text(
+            activity,
+            "Пакет: com.zapret.tv • без root • VpnService + локальный SOCKS5\n" +
+                    "Движок обхода: ByeDPI (лицензия MIT) + hev-socks5-tunnel (GPL-3.0)\n" +
+                    "ABI: arm64-v8a, armeabi-v7a, x86_64 • minSdk 24, targetSdk 34\n" +
+                    "Списки доменов: Flowseal/zapret-discord-youtube\n" +
+                    "Набор стратегий и цели тестов: ByeDPIAndroid (GPL-3.0)\n" +
+                    "Архитектура VPN-туннеля вдохновлена ByeDPIAndroid",
+            11.5f, Pal.MUTED
+        ).apply {
+            setMargins(0, activity.dp(7), 0, 0)
+            setLineSpacing(0f, 1.2f)
+        })
+        about.addView(divider(activity, 10, 8))
+        about.addView(text(
+            activity,
+            "Приложение не содержит рекламы, аналитики и не отправляет ваши данные. Соединения проходят через локальный туннель на самом устройстве. Используйте DPI-обход только для доступа к ресурсам, к которым у вас есть законный доступ.",
+            11f, Pal.DIM
+        ).apply { setLineSpacing(0f, 1.18f) })
+        content.addView(about)
+
+        refresh()
+        return root
+    }
+
+    override fun requestInitialFocus() {
+        dnsRow.requestFocus()
+    }
+
+    private fun applyNetworkChange() {
+        val active = AppController.vpnState != AppController.VpnState.STOPPED
+        AppController.toast(if (active) "VPN перезапускается с новыми настройками" else "Сохранено")
+        AppController.restartVpnIfRunning()
+        refresh()
+    }
+
+    private fun editDns() {
+        val p = AppController.prefs
+        showInputDialog(
+            activity, "DNS-сервер",
+            "IP-адрес DNS-сервера для VPN-туннеля, например 1.1.1.1 или 8.8.8.8. Можно указать IPv6-адрес.",
+            initial = p.dns,
+            hint = "1.1.1.1",
+            inputTypeFlags = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI,
+            validate = { value ->
+                when {
+                    value.isEmpty() -> "Укажите DNS-сервер"
+                    value.length > 253 || !value.all { it.isLetterOrDigit() || it == '.' || it == ':' || it == '-' } ->
+                        "Некорректный адрес DNS"
+                    else -> null
+                }
+            }
+        ) { value ->
+            p.dns = value
+            applyNetworkChange()
+            dnsRow.post { dnsRow.requestFocus() }
+        }
+    }
+
+    private fun pickTimeout() {
+        val p = AppController.prefs
+        val options = listOf(
+            ChoiceItem("1500", "1500 мс", "Быстро — для стабильного канала"),
+            ChoiceItem("2200", "2200 мс", "Баланс (по умолчанию)"),
+            ChoiceItem("3500", "3500 мс", "Надёжнее на медленном канале"),
+            ChoiceItem("5000", "5000 мс", "Максимум — для очень медленного интернета")
+        )
+        showChoiceDialog(
+            activity, "Таймаут проверки в автотесте",
+            "Лимит ожидания ответа для одной цели. Чем больше стратегий проходит, тем точнее выбор.",
+            options, p.testTimeoutMs.toString()
+        ) { value ->
+            p.testTimeoutMs = value.toIntOrNull() ?: 2200
+            AppController.toast("Таймаут: ${p.testTimeoutMs} мс")
+            refresh()
+            timeoutRow.post { timeoutRow.requestFocus() }
+        }
+    }
+
+    private fun confirmResetTests() {
+        showConfirmDialog(
+            activity, "Сбросить результаты автотеста?",
+            "Будут удалены оценки всех стратегий и сводка последнего теста. Выбранная стратегия и настройки останутся.",
+            confirmLabel = "Сбросить", danger = true
+        ) {
+            AppController.resetTestResults()
+            AppController.toast("Результаты автотеста очищены")
+            refresh()
+            resetRow.post { resetRow.requestFocus() }
+        }
+    }
+
+    private fun editUrl(title: String, row: LinearLayout, defaultHint: String, isApkManifest: Boolean) {
+        val p = AppController.prefs
+        val current = when {
+            title.startsWith("База списков") -> p.listsBaseUrl
+            title.startsWith("URL списка стратегий") -> p.strategiesUrl
+            title.startsWith("База целей") -> p.sitesBaseUrl
+            else -> p.apkManifestUrl
+        }
+        val msg = if (defaultHint.isNotBlank()) {
+            "Оставьте пустым, чтобы использовать значение по умолчанию:\n$defaultHint"
+        } else {
+            if (isApkManifest) "JSON {versionCode, versionName, apkUrl, notes} или ссылка GitHub API /releases/latest. Пусто — самообновление APK выключено."
+            else "Введите URL."
+        }
+        showInputDialog(
+            activity, title, msg,
+            initial = current,
+            hint = defaultHint.ifBlank { "https://…" },
+            inputTypeFlags = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI,
+            validate = { value ->
+                if (value.isNotEmpty() && !value.startsWith("http://", true) && !value.startsWith("https://", true)) {
+                    "Ссылка должна начинаться с http:// или https://"
+                } else null
+            }
+        ) { value ->
+            when {
+                title.startsWith("База списков") -> p.listsBaseUrl = value
+                title.startsWith("URL списка стратегий") -> p.strategiesUrl = value
+                title.startsWith("База целей") -> p.sitesBaseUrl = value
+                else -> p.apkManifestUrl = value
+            }
+            AppController.toast("Сохранено. Новые источники применятся при следующей проверке обновлений")
+            refresh()
+            row.post { row.requestFocus() }
+        }
+    }
+
+    override fun refresh() {
+        val p = AppController.prefs
+        dnsValue.text = p.dns
+        dnsValue.setTextColor(Pal.ACCENT)
+
+        fun toggle(v: TextView, on: Boolean) {
+            v.text = if (on) "ВКЛ" else "ВЫКЛ"
+            v.setTextColor(if (on) Pal.ACCENT else Pal.MUTED)
+        }
+        toggle(ipv6Value, p.ipv6)
+        toggle(autoStartValue, p.autoStart)
+        toggle(autoUpdateValue, p.autoUpdate)
+        toggle(autoTestValue, p.autoTest)
+        timeoutValue.text = "${p.testTimeoutMs} мс"
+        timeoutValue.setTextColor(Pal.ACCENT)
+
+        fun urlValue(v: TextView, configured: String, emptyLabel: String) {
+            if (configured.isBlank()) {
+                v.text = emptyLabel
+                v.setTextColor(if (emptyLabel == "не задан") Pal.MUTED else Pal.TEXT_DIM)
+            } else {
+                val clean = configured.substringAfter("://").trimEnd('/')
+                v.text = "изменено"
+                v.setTextColor(Pal.ACCENT)
+            }
+        }
+        urlValue(listsUrlValue, p.listsBaseUrl, "по умолчанию")
+        urlValue(strategiesUrlValue, p.strategiesUrl, "по умолчанию")
+        urlValue(sitesUrlValue, p.sitesBaseUrl, "по умолчанию")
+        urlValue(apkUrlValue, p.apkManifestUrl, "не задан")
+    }
+}
