@@ -235,7 +235,8 @@ class ZapretVpnService : VpnService() {
                 tunnelExit = null
                 val tt = Thread({
                     val rc = try {
-                        NativeEngine.nativeStartTunnel(NativeEngine.tunnelConfig(PROXY_PORT), tunFd.fd)
+                        val blockQuic = if (AppController.prefs.blockQuic) 1 else 0
+                        NativeEngine.nativeStartTunnelWithQuicBlock(NativeEngine.tunnelConfig(PROXY_PORT), tunFd.fd, blockQuic)
                     } catch (t: Throwable) {
                         Log.e(TAG, "hev tunnel crashed", t)
                         -99

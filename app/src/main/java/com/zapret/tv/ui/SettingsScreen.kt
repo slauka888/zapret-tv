@@ -4,6 +4,7 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
 import android.text.InputType
+import android.util.Log
 import android.view.View
 import android.view.ViewGroup
 import android.widget.LinearLayout
@@ -38,6 +39,8 @@ class SettingsScreen(activity: MainActivity) : BaseScreen(activity) {
     private lateinit var proxyValue: TextView
     private lateinit var smartTubeRow: LinearLayout
     private lateinit var smartTubeValue: TextView
+    private lateinit var quicRow: LinearLayout
+    private lateinit var quicValue: TextView
 
     private lateinit var dnsRow: LinearLayout
     private lateinit var ipv6Row: LinearLayout
@@ -58,7 +61,7 @@ class SettingsScreen(activity: MainActivity) : BaseScreen(activity) {
 
     override fun build(): View {
         val root = baseRoot()
-        root.addView(headerRow("Настройки", "Сеть, обслуживание, источники обновлений"))
+        root.addView(headerRow("Настройки", "Сеть, обслуживание, источники обновлений • v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"))
         val (scroll, content) = scrollColumn()
         root.addView(scroll)
 
@@ -154,6 +157,7 @@ class SettingsScreen(activity: MainActivity) : BaseScreen(activity) {
 
         // ------------------------------------------------------------ proxy-only
         content.addView(sectionTitle("РЕЖИМ РАБОТЫ", top = 14, bottom = 8))
+        Log.d("ZapretTV", "SettingsScreen: built РЕЖИМ РАБОТЫ section")
         proxyOnlyRow = rowCard(
             "Только прокси (SOCKS5 без VPN)", "",
             "Запускает ByeDPI SOCKS5 на локальном IP без VpnService/TUN. Подходит для прошивок без диалога VPN. Укажите этот IP:port в настройках прокси на ТВ или других устройствах.",
@@ -162,8 +166,19 @@ class SettingsScreen(activity: MainActivity) : BaseScreen(activity) {
         content.addView(proxyOnlyRow)
         proxyValue = valueViewOf(proxyOnlyRow)
 
+        // ------------------------------------------------------------ quic block
+        content.addView(sectionTitle("БЛОКИРОВКА QUIC", top = 14, bottom = 8))
+        quicRow = rowCard(
+            "Блокировать QUIC/UDP 443", "",
+            "Возвращает ICMP Port Unreachable на UDP 443, чтобы YouTube (Cobalt) уходил с HTTP/3 на TCP TLS 1.3, где работает обход. Без этого будет бесконечная буферизация.",
+            11.5f
+        ) { toggleBlockQuic() }
+        content.addView(quicRow)
+        quicValue = valueViewOf(quicRow)
+
         // ------------------------------------------------------------ smarttube
         content.addView(sectionTitle("SMARTTUBЕ", top = 14, bottom = 8))
+        Log.d("ZapretTV", "SettingsScreen: built SMARTTUBЕ section")
         smartTubeRow = rowCard(
             "SmartTube — YouTube через SOCKS5",
             lanIpPort(),
@@ -374,6 +389,7 @@ class SettingsScreen(activity: MainActivity) : BaseScreen(activity) {
     }
 
     private fun launchSmartTube() {
+        Log.d("ZapretTV", "SettingsScreen: launchSmartTube called")
         val packageName = "com.teamsmart.videomanager.tv"
         try {
             val intent = activity.packageManager.getLaunchIntentForPackage(packageName)
@@ -389,6 +405,22 @@ class SettingsScreen(activity: MainActivity) : BaseScreen(activity) {
             }
         } catch (e: Exception) {
             AppController.toast("Не удалось запустить SmartTube")
+        }
+    }
+
+    private fun toggleBlockQuic() {
+        val p = AppController.prefs
+        val wasRunning = AppController.vpnState.name == "RUNNING"
+        p.blockQuic = !p.blockQuic
+        Log.d("ZapretTV", "SettingsScreen: blockQuic = ${p.blockQuic}")
+        refresh()
+        quicRow.post { quicRow.requestFocus() }
+        if (wasRunning) {
+            AppController.stopVpn()
+            AppController.startVpn()
+            AppController.toast(if (p.blockQuic) "Блокировка QUIC включена. Обход перезапущен." else "Блокировка QUIC выключена. Обход перезапущен.")
+        } else {
+            AppController.toast(if (p.blockQuic) "Блокировка QUIC включена. Запустите обход, чтобы применить." else "Блокировка QUIC выключена.")
         }
     }
 
@@ -430,6 +462,7 @@ class SettingsScreen(activity: MainActivity) : BaseScreen(activity) {
     }
 
     override fun refresh() {
+        Log.d("ZapretTV", "SettingsScreen: refresh() called, proxyOnly=${AppController.prefs.proxyOnly}")
         val p = AppController.prefs
         dnsValue.text = p.dns
         dnsValue.setTextColor(Pal.ACCENT)
@@ -471,6 +504,9 @@ class SettingsScreen(activity: MainActivity) : BaseScreen(activity) {
 
         smartTubeValue.text = lanIpPort()
         smartTubeValue.setTextColor(Pal.ACCENT)
+
+        quicValue.text = if (p.blockQuic) "ВКЛ" else "ВЫКЛ"
+        quicValue.setTextColor(if (p.blockQuic) Pal.ACCENT else Pal.MUTED)
     }
 
     /** Локальный LAN-IP + порт прокси для отображения в настройках. */

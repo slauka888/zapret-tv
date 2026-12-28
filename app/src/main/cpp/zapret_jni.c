@@ -3,10 +3,17 @@
 #include <fcntl.h>
 #include <getopt.h>
 #include <jni.h>
+#include <netinet/in.h>
+#include <netinet/ip.h>
+#include <netinet/ip_icmp.h>
+#include <netinet/udp.h>
+#include <poll.h>
 #include <pthread.h>
 #include <signal.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
 #include <unistd.h>
 
 #include "byedpi/error.h"
@@ -253,4 +260,186 @@ Java_com_zapret_tv_core_NativeEngine_nativeStopTunnel(JNIEnv *env, jobject thiz)
         pthread_detach(th);
     }
     return 0;
+}
+
+/* ------------------------------------------------------------------ */
+/* QUIC/UDP 443 blocker with ICMP Port Unreachable                    */
+/* ------------------------------------------------------------------ */
+
+static pthread_t quic_blocker_thread_id;
+static volatile int quic_blocker_running = 0;
+static int quic_blocker_tun_fd = -1;
+static int quic_blocker_sock_fd = -1;
+
+/* Проверяет, является ли пакет UDP с destination port 443 */
+static int is_udp_443(const uint8_t *buf, int len)
+{
+    if (len < 28) return 0; /* IPv4 header (20) + UDP header (8) minimum */
+    if ((buf[0] >> 4) != 4) return 0;           /* not IPv4 */
+    uint8_t ihl = (buf[0] & 0x0F) * 4;
+    if (ihl < 20 || len < ihl + 8) return 0;
+    if (buf[9] != 17) return 0;                 /* not UDP */
+    uint16_t dst_port = ((uint16_t)buf[ihl + 2] << 8) | buf[ihl + 3];
+    return dst_port == 443 ? 1 : 0;
+}
+
+/* Вычисляет checksum Internet Checksum (RFC 1071) */
+static uint16_t checksum(const uint8_t *data, int len)
+{
+    uint32_t sum = 0;
+    int i;
+    for (i = 0; i + 1 < len; i += 2) {
+        sum += ((uint32_t)data[i] << 8) | data[i + 1];
+    }
+    if (i < len) sum += ((uint32_t)data[i] << 8);
+    while (sum >> 16) sum = (sum & 0xFFFF) + (sum >> 16);
+    return (uint16_t)~sum;
+}
+
+/* Отправляет ICMP Destination Port Unreachable (Type 3, Code 3) обратно в TUN */
+static void send_icmp_port_unreachable(int tun_fd, const uint8_t *orig_buf, int orig_len)
+{
+    uint8_t pkt[65535];
+    int pkt_len;
+
+    /* Внешний IPv4 заголовок ICMP-пакета */
+    pkt[0] = 0x45;           /* Version 4, IHL 5 */
+    pkt[1] = 0x00;           /* DSCP/ECN */
+    pkt[2] = 0x00;           /* Total length (set below) */
+    pkt[3] = 0x00;
+    pkt[4] = 0x00;           /* Identification */
+    pkt[5] = 0x00;
+    pkt[6] = 0x00;           /* Flags/Fragment */
+    pkt[7] = 0x00;
+    pkt[8] = 64;             /* TTL */
+    pkt[9] = 1;              /* Protocol: ICMP */
+    pkt[10] = 0x00;          /* Checksum (set below) */
+    pkt[11] = 0x00;
+    /* Source: наш TUN-адрес 10.10.10.10 */
+    pkt[12] = 10; pkt[13] = 10; pkt[14] = 10; pkt[15] = 10;
+    /* Destination: источник оригинального пакета */
+    memcpy(pkt + 16, orig_buf + 12, 4);
+
+    /* ICMP заголовок */
+    pkt[20] = 3;             /* Type: Destination Unreachable */
+    pkt[21] = 3;             /* Code: Port Unreachable */
+    pkt[22] = 0x00;          /* Checksum (set below) */
+    pkt[23] = 0x00;
+    pkt[24] = 0x00; pkt[25] = 0x00; pkt[26] = 0x00; pkt[27] = 0x00; /* Unused */
+
+    /* Оригинальный IP-заголовок + первые 8 байт данных */
+    int orig_copy_len = orig_len;
+    if (orig_copy_len > (int)sizeof(pkt) - 28) orig_copy_len = (int)sizeof(pkt) - 28;
+    memcpy(pkt + 28, orig_buf, orig_copy_len);
+
+    pkt_len = 28 + orig_copy_len;
+
+    /* Длина внешнего IP-пакета */
+    pkt[2] = (uint8_t)((pkt_len >> 8) & 0xFF);
+    pkt[3] = (uint8_t)(pkt_len & 0xFF);
+
+    /* ICMP checksum (псевдо-заголовок не нужен для ICMP) */
+    uint16_t icmp_sum = checksum(pkt + 20, pkt_len - 20);
+    pkt[22] = (uint8_t)((icmp_sum >> 8) & 0xFF);
+    pkt[23] = (uint8_t)(icmp_sum & 0xFF);
+
+    /* Внешний IP checksum */
+    uint16_t ip_sum = checksum(pkt, 20);
+    pkt[10] = (uint8_t)((ip_sum >> 8) & 0xFF);
+    pkt[11] = (uint8_t)(ip_sum & 0xFF);
+
+    write(tun_fd, pkt, pkt_len);
+}
+
+/* Поток-переадресатор между TUN и туннельной библиотекой.
+ * Читает из TUN, блокирует UDP 443 (ICMP Port Unreachable),
+ * всё остальное пробрасывает в sock_fd (к туннелю).
+ * Ответы из sock_fd пишут обратно в TUN. */
+static void *quic_blocker_run(void *arg)
+{
+    (void)arg;
+    uint8_t buf[65535];
+    struct pollfd pfd[2];
+
+    pfd[0].fd = quic_blocker_tun_fd;
+    pfd[0].events = POLLIN;
+    pfd[1].fd = quic_blocker_sock_fd;
+    pfd[1].events = POLLIN;
+
+    while (quic_blocker_running) {
+        int ret = poll(pfd, 2, 1000);
+        if (ret <= 0) continue;
+
+        if (pfd[0].revents & POLLIN) {
+            ssize_t n = read(quic_blocker_tun_fd, buf, sizeof(buf));
+            if (n > 0) {
+                if (is_udp_443(buf, (int)n)) {
+                    send_icmp_port_unreachable(quic_blocker_tun_fd, buf, (int)n);
+                    /* Оригинальный UDP-пакет не пересылаем — дропаем */
+                } else {
+                    write(quic_blocker_sock_fd, buf, (size_t)n);
+                }
+            }
+        }
+
+        if (pfd[1].revents & POLLIN) {
+            ssize_t n = read(quic_blocker_sock_fd, buf, sizeof(buf));
+            if (n > 0) {
+                write(quic_blocker_tun_fd, buf, (size_t)n);
+            }
+        }
+    }
+
+    return NULL;
+}
+
+JNIEXPORT jint JNICALL
+Java_com_zapret_tv_core_NativeEngine_nativeStartTunnelWithQuicBlock(
+        JNIEnv *env, jobject thiz, jstring config, jint tun_fd, jint block_quic)
+{
+    if (!block_quic) {
+        return Java_com_zapret_tv_core_NativeEngine_nativeStartTunnel(env, thiz, config, tun_fd);
+    }
+
+    (void)thiz;
+    pthread_once(&tunnel_once, load_tunnel);
+    if (!tunnel_main || !tunnel_quit) {
+        return -1;
+    }
+
+    /* Создаём связанную пару сокетов для ретрансляции между TUN и туннелем */
+    int sv[2];
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) != 0) {
+        LOG(LOG_E, "socketpair failed: %s\n", strerror(errno));
+        return -1;
+    }
+
+    quic_blocker_tun_fd = (int)tun_fd;
+    quic_blocker_sock_fd = sv[0];  /* Java-сторона читает/пишет sv[0] */
+    quic_blocker_running = 1;
+    if (pthread_create(&quic_blocker_thread_id, NULL, quic_blocker_run, NULL) != 0) {
+        quic_blocker_running = 0;
+        close(sv[0]);
+        close(sv[1]);
+        return -1;
+    }
+
+    /* Туннель читает/пишет sv[1] */
+    const char *config_str = (*env)->GetStringUTFChars(env, config, NULL);
+    if (!config_str) {
+        quic_blocker_running = 0;
+        pthread_join(quic_blocker_thread_id, NULL);
+        close(sv[0]);
+        close(sv[1]);
+        return -1;
+    }
+    unsigned int config_len = (unsigned int)(*env)->GetStringUTFLength(env, config);
+    int result = tunnel_main((const unsigned char *)config_str, config_len, sv[1]);
+    (*env)->ReleaseStringUTFChars(env, config, config_str);
+
+    quic_blocker_running = 0;
+    pthread_join(quic_blocker_thread_id, NULL);
+    close(sv[0]);
+    close(sv[1]);
+    return result;
 }

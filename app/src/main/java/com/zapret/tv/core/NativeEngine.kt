@@ -8,6 +8,7 @@ object NativeEngine {
     external fun nativeStartProxy(args: Array<String>, eventFd: Int): Int
     external fun nativeStopProxy(): Int
     external fun nativeStartTunnel(config: String, fd: Int): Int
+    external fun nativeStartTunnelWithQuicBlock(config: String, tunFd: Int, blockQuic: Int): Int
     external fun nativeStopTunnel(): Int
 
     fun tunnelConfig(port: Int): String = buildString {
