@@ -22,6 +22,7 @@ class StrategiesScreen(activity: MainActivity) : BaseScreen(activity) {
         val id: String,
         val root: LinearLayout,
         val result: TextView,
+        val enabled: TextView,
         val selected: TextView,
         var key: String = ""
     )
@@ -153,7 +154,7 @@ class StrategiesScreen(activity: MainActivity) : BaseScreen(activity) {
     }
 
     private fun strategiesSignature(): String =
-        AppController.strategies.strategies.joinToString("|") { it.id + ":" + it.args + ":" + it.name }
+        AppController.strategies.strategies.joinToString("|") { it.id + ":" + it.args + ":" + it.name + ":" + AppController.strategies.isEnabled(it.id) }
 
     private fun ensureList() {
         val sig = strategiesSignature()
@@ -226,6 +227,13 @@ class StrategiesScreen(activity: MainActivity) : BaseScreen(activity) {
             isSingleLine = true
         }
         right.addView(result)
+        val enabled = text(activity, "ВКЛ", 9.5f, Pal.DARK_TEXT, bold = true).apply {
+            letterSpacing = 0.08f
+            setPadding(activity.dp(9), activity.dp(4), activity.dp(9), activity.dp(4))
+            background = rounded(Pal.ACCENT, activity.dp(20))
+            setMargins(0, activity.dp(5), 0, 0)
+        }
+        right.addView(enabled)
         val selected = text(activity, "ВЫБРАНА", 9.5f, Pal.DARK_TEXT, bold = true).apply {
             letterSpacing = 0.08f
             setPadding(activity.dp(9), activity.dp(4), activity.dp(9), activity.dp(4))
@@ -242,11 +250,27 @@ class StrategiesScreen(activity: MainActivity) : BaseScreen(activity) {
             AppController.selectStrategy(s.id)
             refresh()
         }
-        return Row(s.id, root, result, selected)
+        enabled.setOnClickListener {
+            AppController.strategies.toggleEnabled(s.id)
+            refresh()
+        }
+        return Row(s.id, root, result, enabled, selected)
     }
 
     private fun updateRow(row: Row, s: Strategy, selectedId: String, result: StrategyResult?) {
         val selected = s.id == selectedId
+        val isEnabled = AppController.strategies.isEnabled(s.id)
+        val enabledKey = if (isEnabled) "ВКЛ" else "ВЫКЛ"
+        if (row.enabled.text.toString() != enabledKey) {
+            row.enabled.text = enabledKey
+            if (isEnabled) {
+                row.enabled.setTextColor(Pal.DARK_TEXT)
+                row.enabled.background = rounded(Pal.ACCENT, activity.dp(20))
+            } else {
+                row.enabled.setTextColor(Pal.MUTED)
+                row.enabled.background = rounded(Pal.CARD_SOFT, activity.dp(20), Pal.STROKE, activity.dp(1f))
+            }
+        }
         val key = "$selected|${result?.passed}|${result?.total}|${result?.avgMs}|${result?.updatedAt}"
         if (key == row.key) return
         row.key = key

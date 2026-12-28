@@ -1,5 +1,6 @@
 package com.zapret.tv.ui
 
+import android.app.AlertDialog
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
@@ -159,10 +160,10 @@ class SettingsScreen(activity: MainActivity) : BaseScreen(activity) {
         content.addView(sectionTitle("РЕЖИМ РАБОТЫ", top = 14, bottom = 8))
         Log.d("ZapretTV", "SettingsScreen: built РЕЖИМ РАБОТЫ section")
         proxyOnlyRow = rowCard(
-            "Только прокси (SOCKS5 без VPN)", "",
-            "Запускает ByeDPI SOCKS5 на локальном IP без VpnService/TUN. Подходит для прошивок без диалога VPN. Укажите этот IP:port в настройках прокси на ТВ или других устройствах.",
+            "Режим локального прокси (без VpnService)", "",
+            "Запускает ByeDPI как локальный SOCKS5-прокси на 127.0.0.1:${AppController.prefs.proxyPort} без создания VPN-туннеля. Подходит для прошивок без диалога разрешения VPN. В SmartTube укажите этот адрес как SOCKS5-прокси.",
             11.5f
-        ) { toggleProxyOnly() }
+        ) { toggleProxyMode() }
         content.addView(proxyOnlyRow)
         proxyValue = valueViewOf(proxyOnlyRow)
 
@@ -388,6 +389,22 @@ class SettingsScreen(activity: MainActivity) : BaseScreen(activity) {
         }
     }
 
+    /** Переключить режим локального прокси (Вариант А: без VpnService/TUN). */
+    private fun toggleProxyMode() {
+        val p = AppController.prefs
+        val wasRunning = AppController.proxyState.name == "RUNNING"
+        p.proxyMode = !p.proxyMode
+        refresh()
+        proxyOnlyRow.post { proxyOnlyRow.requestFocus() }
+        if (wasRunning) {
+            AppController.stopProxy()
+            AppController.startProxy()
+            AppController.toast(if (p.proxyMode) "Режим прокси включён. Обход перезапущен." else "Режим прокси выключен. Обход перезапущен.")
+        } else {
+            AppController.toast(if (p.proxyMode) "Режим прокси включён. Нажмите OK на главном экране, чтобы запустить." else "Режим прокси выключен.")
+        }
+    }
+
     private fun launchSmartTube() {
         Log.d("ZapretTV", "SettingsScreen: launchSmartTube called")
         val packageName = "com.teamsmart.videomanager.tv"
@@ -401,10 +418,71 @@ class SettingsScreen(activity: MainActivity) : BaseScreen(activity) {
                     refresh()
                 }
             } else {
-                AppController.toast("SmartTube не найден. Установите приложение SmartTube.")
+                showSmartTubeDownloadDialog()
             }
         } catch (e: Exception) {
             AppController.toast("Не удалось запустить SmartTube")
+        }
+    }
+
+    /** Ask the user how to get SmartTube: download APK from GitHub latest release, or open the release page in a browser. */
+    private fun showSmartTubeDownloadDialog() {
+        val items = arrayOf(
+            "Скачать SmartTube APK с GitHub (последний релиз)",
+            "Открыть страницу релиза в браузере",
+            "Отмена"
+        )
+        AlertDialog.Builder(activity).apply {
+            setTitle("SmartTube не установлен")
+            setMessage("Выберите способ получить SmartTube (YouTube для ТВ через SOCKS5-прокси Zapret TV).")
+            setItems(items) { _, which ->
+                when (which) {
+                    0 -> downloadSmartTubeApk()
+                    1 -> openSmartTubeReleasePage()
+                    2 -> {}
+                }
+            }
+            setCancelable(true)
+            show()
+        }
+    }
+
+    private fun downloadSmartTubeApk() {
+        val thread = Thread({
+            AppController.toast("Получаю ссылку на SmartTube…")
+            val url = AppController.updates.fetchSmartTubeApkUrl()
+            if (url == null) {
+                activity.runOnUiThread {
+                    AppController.toast("Не удалось получить ссылку. Открываю страницу релиза…")
+                    openSmartTubeReleasePage()
+                }
+                return@Thread
+            }
+            Log.d("ZapretTV", "SettingsScreen: download SmartTube APK from $url")
+            activity.runOnUiThread { AppController.toast("Скачиваю SmartTube APK…") }
+            val file = AppController.updates.downloadSmartTubeApk(url)
+            activity.runOnUiThread {
+                if (file != null && file.exists()) {
+                    AppController.toast("SmartTube APK скачан. Открываю установщик…")
+                    activity.installSmartTubeApk()
+                } else {
+                    val err = AppController.updates.downloadError
+                    AppController.toast("Не удалось скачать SmartTube: ${err ?: "ошибка"}")
+                    openSmartTubeReleasePage()
+                }
+            }
+        }, "zapret-smarttube-download")
+        thread.isDaemon = true
+        thread.start()
+    }
+
+    private fun openSmartTubeReleasePage() {
+        val uri = Uri.parse("https://github.com/yuliskov/SmartTubeNext/releases/latest")
+        val intent = Intent(Intent.ACTION_VIEW, uri)
+        try {
+            activity.startActivity(intent)
+        } catch (e: Exception) {
+            AppController.toast("Не удалось открыть браузер: ${e.message}")
         }
     }
 
@@ -499,11 +577,12 @@ class SettingsScreen(activity: MainActivity) : BaseScreen(activity) {
         donateValue.text = if (p.donateShown) "Открыт" else "—"
         donateValue.setTextColor(if (p.donateShown) Pal.ACCENT else Pal.MUTED)
 
-        proxyValue.text = if (p.proxyOnly) lanIpPort() else "ВЫКЛ"
-        proxyValue.setTextColor(if (p.proxyOnly) Pal.ACCENT else Pal.MUTED)
+        proxyValue.text = if (p.proxyMode) "ПРОКСИ (без VpnService)" else if (p.proxyOnly) lanIpPort() else "ВЫКЛ"
+        proxyValue.setTextColor(if (p.proxyMode || p.proxyOnly) Pal.ACCENT else Pal.MUTED)
 
-        smartTubeValue.text = lanIpPort()
-        smartTubeValue.setTextColor(Pal.ACCENT)
+        val smtInstalled = activity.packageManager.getLaunchIntentForPackage("com.teamsmart.videomanager.tv") != null
+        smartTubeValue.text = if (smtInstalled) "Установлен • ${lanIpPort()}" else "Не установлен • ${lanIpPort()}"
+        smartTubeValue.setTextColor(if (smtInstalled) Pal.ACCENT else Pal.MUTED)
 
         quicValue.text = if (p.blockQuic) "ВКЛ" else "ВЫКЛ"
         quicValue.setTextColor(if (p.blockQuic) Pal.ACCENT else Pal.MUTED)

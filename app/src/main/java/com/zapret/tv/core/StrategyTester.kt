@@ -55,7 +55,7 @@ class StrategyTester(
         onResult: (StrategyResult) -> Unit
     ): TestOutcome {
         val probes = services.testTargets()
-        val list = strategies.strategies.toList()
+        val list = strategies.enabledStrategiesList().toList()
         val total = list.size
         Log.d(TAG, "Auto-test started. total strategies=$total probes=${probes.size} timeout=${prefs.testTimeoutMs}")
         val timeout = prefs.testTimeoutMs.coerceIn(800, 8000)

@@ -22,6 +22,7 @@ object AppController {
     private const val TAG = "ZapretTV"
 
     enum class VpnState { STOPPED, STARTING, RUNNING, STOPPING }
+    enum class ProxyState { STOPPED, STARTING, RUNNING, STOPPING }
 
     interface Listener {
         fun onAppChanged()
@@ -57,6 +58,22 @@ object AppController {
     @Volatile
     var vpnError: String? = null
         private set
+
+    // ---------------------------------------------------------------- Proxy (Вариант А)
+
+    @Volatile
+    var proxyState: ProxyState = ProxyState.STOPPED
+        private set
+
+    @Volatile
+    var proxyDetail: String = ""
+        private set
+
+    @Volatile
+    var proxyError: String? = null
+        private set
+
+    private lateinit var proxySession: ProxySession
 
     @Volatile
     var testing: Boolean = false
@@ -194,6 +211,132 @@ object AppController {
                 ZapretVpnService.stop(appContext)
             } else {
                 Log.w(TAG, "stopVpn() ignored: state=$vpnState")
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- Proxy control (Вариант А)
+
+    /** Запуск ByeDPI в режиме локального SOCKS5-прокси (без VpnService/TUN). */
+    fun startProxy() {
+        mainHandler.post {
+            Log.d(TAG, "startProxy() called. state=$proxyState testing=$testing")
+            if (testing) {
+                toast("Идёт автотест стратегий — дождитесь завершения или остановите его")
+                return@post
+            }
+            if (proxyState == ProxyState.STOPPED) {
+                proxyError = null
+                proxyState = ProxyState.STARTING
+                proxyDetail = "Запуск SOCKS5-прокси…"
+                notifyNow()
+                Thread({ doStartProxy() }, "zapret-proxy-start").apply { isDaemon = true; start() }
+            } else {
+                Log.w(TAG, "startProxy() ignored: state=$proxyState")
+            }
+        }
+    }
+
+    /** Остановка SOCKS5-прокси. */
+    fun stopProxy() {
+        mainHandler.post {
+            Log.d(TAG, "stopProxy() called. state=$proxyState")
+            if (proxyState == ProxyState.RUNNING || proxyState == ProxyState.STARTING) {
+                proxyState = ProxyState.STOPPING
+                proxyDetail = "Остановка…"
+                notifyNow()
+                doStopProxy()
+            } else {
+                Log.w(TAG, "stopProxy() ignored: state=$proxyState")
+            }
+        }
+    }
+
+    /** Перезапуск прокси если он активен (применение настроек/стратегии). */
+    fun restartProxyIfRunning() {
+        mainHandler.post {
+            Log.d(TAG, "restartProxyIfRunning() called. state=$proxyState testing=$testing")
+            if (proxyState == ProxyState.RUNNING || proxyState == ProxyState.STARTING || proxyState == ProxyState.STOPPING) {
+                if (testing) {
+                    toast("Настройки применятся после завершения автотеста")
+                    return@post
+                }
+                pendingStartAfterStop = true
+                if (proxyState != ProxyState.STOPPING) {
+                    proxyState = ProxyState.STOPPING
+                    proxyDetail = "Перезапуск…"
+                    notifyNow()
+                    doStopProxy()
+                } else {
+                    notifyNow()
+                }
+            } else {
+                Log.w(TAG, "restartProxyIfRunning() ignored: state=$proxyState")
+            }
+        }
+    }
+
+    private fun doStartProxy() {
+        val strategy = AppController.strategies.selected()
+        val port = prefs.proxyPort
+        val bindAddress = "127.0.0.1"
+        val args = AppController.strategies.resolveArgs(strategy, port, bindAddress)
+        Log.d(TAG, "Starting ByeDPI proxy: port=$port args=$args")
+        proxySession = ProxySession(args, tag = "proxy", onEvent = { obj -> AppController.onTelemetryEvent(obj) })
+        proxySession.start()
+        // Kleine verzögerung, damit ByeDPI успевает создать listening socket
+        try { Thread.sleep(300) } catch (_: InterruptedException) {}
+        val ready = proxySession.awaitReady(port, 15000L, cancelled = { testing })
+        if (!ready) {
+            proxyState = ProxyState.STOPPED
+            proxyError = "SOCKS5-прокси не запустился. Проверьте стратегию"
+            proxyDetail = ""
+            notifyNow()
+            Log.e(TAG, "Proxy not ready within timeout")
+            return
+        }
+        proxyState = ProxyState.RUNNING
+        proxyDetail = ""
+        proxyError = null
+        notifyNow()
+        Log.d(TAG, "SOCKS5 proxy ready on 127.0.0.1:$port")
+    }
+
+    private fun doStopProxy() {
+        proxySession.stopAndJoin(3000, 1500)
+        proxyState = ProxyState.STOPPED
+        proxyDetail = ""
+        proxyError = null
+        notifyNow()
+        Log.d(TAG, "SOCKS5 proxy stopped")
+    }
+
+    // Called by ProxySession telemetry (any thread)
+    fun onProxyRunning() {
+        mainHandler.post {
+            if (proxyState == ProxyState.STOPPED || proxyState == ProxyState.STARTING) {
+                proxyState = ProxyState.RUNNING
+                proxyError = null
+                notifyNow()
+            }
+        }
+    }
+
+    fun onProxyStopped(error: String?) {
+        mainHandler.post {
+            proxyState = ProxyState.STOPPED
+            proxyDetail = ""
+            proxyError = error
+            if (error != null) toast(error)
+            notifyNow()
+            if (pendingStartAfterStop) {
+                pendingStartAfterStop = false
+                if (!testing) {
+                    proxyState = ProxyState.STARTING
+                    proxyDetail = "Запуск прокси…"
+                    notifyNow()
+                    doStartProxy()
+                }
             }
         }
     }

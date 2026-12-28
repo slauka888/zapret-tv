@@ -81,6 +81,7 @@ class ZapretVpnService : VpnService() {
     private var proxySession: ProxySession? = null
     private var tun: ParcelFileDescriptor? = null
     private var tunnelThread: Thread? = null
+    private var icmpProxy: IcmpTunnelProxy? = null
 
     @Volatile
     private var tunnelExit: Int? = null
@@ -238,14 +239,23 @@ class ZapretVpnService : VpnService() {
                 Log.d(TAG, "TUN interface created, fd=${tunFd.fd}")
 
                 tunnelExit = null
+                val useIcmp = AppController.prefs.blockQuic
                 val tt = Thread({
-                    val rc = try {
-                        val blockQuic = if (AppController.prefs.blockQuic) 1 else 0
-                        Log.d(TAG, "Starting hev tunnel (blockQuic=$blockQuic)...")
-                        NativeEngine.nativeStartTunnelWithQuicBlock(NativeEngine.tunnelConfig(PROXY_PORT), tunFd.fd, blockQuic)
-                    } catch (t: Throwable) {
-                        Log.e(TAG, "hev tunnel crashed", t)
-                        -99
+                    val rc = if (useIcmp) {
+                        Log.d(TAG, "Starting IcmpTunnelProxy (ICMP+DoH)...")
+                        val proxy = IcmpTunnelProxy(tunFd, NativeEngine.tunnelConfig(PROXY_PORT)) { code -> tunnelExit = code }
+                        synchronized(lock) { icmpProxy = proxy }
+                        proxy.start()
+                        proxy.awaitExit()
+                        tunnelExit ?: -99
+                    } else {
+                        Log.d(TAG, "Starting hev tunnel (blockQuic=0)...")
+                        try {
+                            NativeEngine.nativeStartTunnelWithQuicBlock(NativeEngine.tunnelConfig(PROXY_PORT), tunFd.fd, 0)
+                        } catch (t: Throwable) {
+                            Log.e(TAG, "hev tunnel crashed", t)
+                            -99
+                        }
                     }
                     Log.d(TAG, "hev tunnel exited with code $rc")
                     tunnelExit = rc
@@ -358,6 +368,7 @@ class ZapretVpnService : VpnService() {
     /** Release native resources. Must run on the worker executor (or a cleanup thread). */
     private fun cleanupEngine() {
         Log.d(TAG, "cleanupEngine() called")
+        try { synchronized(lock) { icmpProxy?.stop(); icmpProxy = null } } catch (_: Throwable) {}
         try { NativeEngine.nativeStopTunnel() } catch (_: Throwable) {}
         val tt = synchronized(lock) { tunnelThread.also { tunnelThread = null } }
         if (tt != null && tt !== Thread.currentThread()) {
@@ -397,10 +408,14 @@ class ZapretVpnService : VpnService() {
 
         builder.addAddress("10.10.10.10", 32)
         builder.addRoute("0.0.0.0", 0)
+        // IPv6 отключён по умолчанию: Google AI рекомендует не добавлять IPv6-маршруты,
+        // т.к. трафик уходит мимо TUN по IPv6, где DPI работает иначе.
         if (AppController.prefs.ipv6) {
             Log.d(TAG, "IPv6 enabled in TUN")
             builder.addAddress("fd00::1", 128)
             builder.addRoute("::", 0)
+        } else {
+            Log.d(TAG, "IPv6 disabled in TUN (recommended for DPI bypass)")
         }
         val dns = AppController.prefs.dns.trim()
         if (dns.isNotEmpty()) {

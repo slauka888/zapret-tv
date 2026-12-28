@@ -62,6 +62,7 @@ class DashboardScreen(activity: MainActivity) : BaseScreen(activity) {
     private class StatusStyle(val text: String, val fill: Int, val textColor: Int, val stroke: Int)
 
     private lateinit var statusPill: TextView
+    private lateinit var modeChip: TextView
     private lateinit var powerCard: LinearLayout
     private lateinit var powerBadge: PowerBadgeView
     private lateinit var powerState: TextView
@@ -69,6 +70,7 @@ class DashboardScreen(activity: MainActivity) : BaseScreen(activity) {
     private lateinit var powerArgs: TextView
     private lateinit var powerDetail: TextView
     private lateinit var powerHint: TextView
+    private lateinit var smartTubeHint: TextView
     private val statValues = HashMap<String, TextView>()
     private lateinit var servicesTileDesc: TextView
     private lateinit var strategiesTileDesc: TextView
@@ -102,6 +104,8 @@ class DashboardScreen(activity: MainActivity) : BaseScreen(activity) {
         }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         statusPill = pill(activity, "ВЫКЛЮЧЕН", Pal.CARD_SOFT, Pal.MUTED, Pal.STROKE)
         header.addView(statusPill)
+        modeChip = pill(activity, "VPN", Pal.CARD_SOFT, Pal.TEXT_DIM, Pal.STROKE)
+        header.addView(modeChip)
         root.addView(header, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ).apply { bottomMargin = activity.dp(14) })
@@ -168,6 +172,17 @@ class DashboardScreen(activity: MainActivity) : BaseScreen(activity) {
             ellipsize = android.text.TextUtils.TruncateAt.END
         }
         powerCard.addView(powerArgs, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ))
+
+        // SmartTube подсказка (показывается только в режиме прокси)
+        smartTubeHint = text(activity, "", 11.5f, Pal.AMBER, mono = true).apply {
+            setMargins(0, activity.dp(5), 0, 0)
+            isSingleLine = true
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            visibility = android.view.View.GONE
+        }
+        powerCard.addView(smartTubeHint, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ))
         powerDetail = text(activity, "", 13f, Pal.MUTED).apply {
@@ -331,17 +346,30 @@ class DashboardScreen(activity: MainActivity) : BaseScreen(activity) {
     }
 
     override fun refresh() {
-        val state = AppController.vpnState
+        val vpnState = AppController.vpnState
+        val proxyState = AppController.proxyState
+        val proxyMode = AppController.prefs.proxyMode
         val testing = AppController.testing
         val progress = AppController.testProgress
         val strategy = AppController.strategies.selected()
 
-        // Status pill
+        // Mode chip (VPN / ПРОКСИ)
+        modeChip.text = if (proxyMode) "ПРОКСИ" else "VPN"
+        modeChip.setTextColor(if (proxyMode) Pal.AMBER else Pal.BLUE)
+        modeChip.background = rounded(if (proxyMode) 0xFF3A2E00.toInt() else 0xFF1A2A4A.toInt(), activity.dp(24), Pal.STROKE_SOFT, activity.dp(1.2f))
+
+        // Status pill — показываем то, что сейчас активно
+        val activeState = if (proxyMode) proxyState else vpnState
+        val isProxyRunning = proxyMode && proxyState == AppController.ProxyState.RUNNING
+        val isVpnRunning = !proxyMode && vpnState == AppController.VpnState.RUNNING
         val pill = when {
             testing -> StatusStyle("АВТОТЕСТ…", Pal.BLUE_DIM, Pal.BLUE, 0xFF2A4D8F.toInt())
-            state == AppController.VpnState.RUNNING -> StatusStyle("VPN АКТИВЕН", Pal.ACCENT_DIM, Pal.ACCENT, 0xFF1F6B5C.toInt())
-            state == AppController.VpnState.STARTING -> StatusStyle("ЗАПУСК…", Pal.AMBER_DIM, Pal.AMBER, 0xFF6B4A1F.toInt())
-            state == AppController.VpnState.STOPPING -> StatusStyle("ОСТАНОВКА…", Pal.AMBER_DIM, Pal.AMBER, 0xFF6B4A1F.toInt())
+            isProxyRunning -> StatusStyle("ПРОКСИ АКТИВЕН", Pal.ACCENT_DIM, Pal.ACCENT, 0xFF1F6B5C.toInt())
+            isVpnRunning -> StatusStyle("VPN АКТИВЕН", Pal.ACCENT_DIM, Pal.ACCENT, 0xFF1F6B5C.toInt())
+            proxyMode && proxyState == AppController.ProxyState.STARTING -> StatusStyle("ЗАПУСК…", Pal.AMBER_DIM, Pal.AMBER, 0xFF6B4A1F.toInt())
+            !proxyMode && vpnState == AppController.VpnState.STARTING -> StatusStyle("ЗАПУСК…", Pal.AMBER_DIM, Pal.AMBER, 0xFF6B4A1F.toInt())
+            proxyMode && proxyState == AppController.ProxyState.STOPPING -> StatusStyle("ОСТАНОВКА…", Pal.AMBER_DIM, Pal.AMBER, 0xFF6B4A1F.toInt())
+            !proxyMode && vpnState == AppController.VpnState.STOPPING -> StatusStyle("ОСТАНОВКА…", Pal.AMBER_DIM, Pal.AMBER, 0xFF6B4A1F.toInt())
             else -> StatusStyle("ВЫКЛЮЧЕН", Pal.CARD_SOFT, Pal.MUTED, Pal.STROKE)
         }
         statusPill.text = pill.text
@@ -349,20 +377,22 @@ class DashboardScreen(activity: MainActivity) : BaseScreen(activity) {
         statusPill.background = rounded(pill.fill, activity.dp(30), pill.stroke, activity.dp(1.2f))
 
         // Power card visual state
-        val visualKey = state.name + "|" + testing
+        val activeStateName = if (proxyMode) proxyState.name else vpnState.name
+        val visualKey = activeStateName + "|" + testing + "|" + proxyMode
         if (visualKey != lastVisualKey) {
             lastVisualKey = visualKey
             powerCard.background = when {
                 testing -> focusSelector(
                     activity, 0xFF0E1B33.toInt(), 0xFF16294A.toInt(), 0xFF2A4D8F.toInt(), Pal.BLUE, radiusDp = 20f
                 )
-                state == AppController.VpnState.RUNNING -> focusSelector(
+                !proxyMode && vpnState == AppController.VpnState.RUNNING -> focusSelector(
                     activity, 0xFF0D2623.toInt(), 0xFF143B34.toInt(), 0xFF1E5E52.toInt(), Pal.ACCENT, radiusDp = 20f
                 )
                 else -> cardSelector(activity, 20f)
             }
         }
-        powerBadge.active = state == AppController.VpnState.RUNNING && !testing
+        val activeRunning = if (proxyMode) proxyState == AppController.ProxyState.RUNNING else vpnState == AppController.VpnState.RUNNING
+        powerBadge.active = activeRunning && !testing
 
         when {
             testing -> {
@@ -374,36 +404,61 @@ class DashboardScreen(activity: MainActivity) : BaseScreen(activity) {
                 powerDetail.setTextColor(Pal.BLUE)
                 powerHint.text = "идёт автотест — подождите"
             }
-            state == AppController.VpnState.RUNNING -> {
-                powerState.text = "ВКЛЮЧЁН"
+            proxyMode && proxyState == AppController.ProxyState.RUNNING -> {
+                powerState.text = "ПРОКСИ ВКЛЮЧЁН"
+                powerState.setTextColor(Pal.ACCENT)
+                powerDetail.text = "SOCKS5-прокси на 127.0.0.1:${AppController.prefs.proxyPort} — ByeDPI без туннеля"
+                powerDetail.setTextColor(Pal.MUTED)
+                powerHint.text = "нажмите, чтобы выключить"
+            }
+            !proxyMode && vpnState == AppController.VpnState.RUNNING -> {
+                powerState.text = "VPN ВКЛЮЧЁН"
                 powerState.setTextColor(Pal.ACCENT)
                 powerDetail.text = "Трафик идёт через локальный туннель hev-socks5 → ByeDPI"
                 powerDetail.setTextColor(Pal.MUTED)
                 powerHint.text = "нажмите, чтобы выключить"
             }
-            state == AppController.VpnState.STARTING -> {
+            proxyMode && proxyState == AppController.ProxyState.STARTING -> {
                 powerState.text = "ЗАПУСК…"
                 powerState.setTextColor(Pal.AMBER)
-                powerDetail.text = AppController.vpnDetail.ifBlank { "Запуск прокси и туннеля…" }
+                powerDetail.text = AppController.proxyDetail.ifBlank { "Запуск SOCKS5-прокси…" }
                 powerDetail.setTextColor(Pal.AMBER)
                 powerHint.text = "нажмите, чтобы отменить"
             }
-            state == AppController.VpnState.STOPPING -> {
+            !proxyMode && vpnState == AppController.VpnState.STARTING -> {
+                powerState.text = "ЗАПУСК…"
+                powerState.setTextColor(Pal.AMBER)
+                powerDetail.text = AppController.vpnDetail.ifBlank { "Запуск VPN-туннеля…" }
+                powerDetail.setTextColor(Pal.AMBER)
+                powerHint.text = "нажмите, чтобы отменить"
+            }
+            proxyMode && proxyState == AppController.ProxyState.STOPPING -> {
                 powerState.text = "ОСТАНОВКА…"
                 powerState.setTextColor(Pal.AMBER)
-                powerDetail.text = AppController.vpnDetail.ifBlank { "Остановка…" }
+                powerDetail.text = AppController.proxyDetail.ifBlank { "Остановка прокси…" }
+                powerDetail.setTextColor(Pal.AMBER)
+                powerHint.text = "подождите…"
+            }
+            !proxyMode && vpnState == AppController.VpnState.STOPPING -> {
+                powerState.text = "ОСТАНОВКА…"
+                powerState.setTextColor(Pal.AMBER)
+                powerDetail.text = AppController.vpnDetail.ifBlank { "Остановка VPN…" }
                 powerDetail.setTextColor(Pal.AMBER)
                 powerHint.text = "подождите…"
             }
             else -> {
                 powerState.text = "ВЫКЛЮЧЕН"
                 powerState.setTextColor(Pal.TEXT)
-                val err = AppController.vpnError
+                val err = if (proxyMode) AppController.proxyError else AppController.vpnError
                 if (err != null) {
                     powerDetail.text = err
                     powerDetail.setTextColor(Pal.RED)
                 } else {
-                    powerDetail.text = "Нажмите OK, чтобы включить DPI-обход"
+                    powerDetail.text = if (proxyMode) {
+                        "Нажмите OK, чтобы запустить локальный SOCKS5-прокси ByeDPI"
+                    } else {
+                        "Нажмите OK, чтобы включить DPI-обход через VPN"
+                    }
                     powerDetail.setTextColor(Pal.MUTED)
                 }
                 powerHint.text = "включить"
@@ -429,5 +484,12 @@ class DashboardScreen(activity: MainActivity) : BaseScreen(activity) {
             if (custom > 0) append(" • своих: $custom")
         }
         strategiesTileDesc.text = "Профилей: ${AppController.strategies.strategies.size} • выбран вручную или автотестом"
+
+        // SmartTube подсказка только в режиме прокси и когда он активен
+        val showSmartTubeHint = proxyMode && proxyState == AppController.ProxyState.RUNNING
+        smartTubeHint.visibility = if (showSmartTubeHint) android.view.View.VISIBLE else android.view.View.GONE
+        smartTubeHint.text = if (showSmartTubeHint) {
+            "SmartTube: настройте SOCKS5-прокси 127.0.0.1:${AppController.prefs.proxyPort} (QUIC выключить)"
+        } else ""
     }
 }

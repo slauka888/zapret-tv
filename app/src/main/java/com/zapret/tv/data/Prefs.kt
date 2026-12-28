@@ -107,6 +107,16 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("proxy_only", false)
         set(value) = sp.edit().putBoolean("proxy_only", value).apply()
 
+    /** Режим локального SOCKS5-прокси ByeDPI без VpnService (Вариант А). */
+    var proxyMode: Boolean
+        get() = sp.getBoolean("proxy_mode", false)
+        set(value) = sp.edit().putBoolean("proxy_mode", value).apply()
+
+    /** Порт локального SOCKS5-прокси. */
+    var proxyPort: Int
+        get() = sp.getInt("proxy_port", 1080)
+        set(value) = sp.edit().putInt("proxy_port", value).apply()
+
     var smartTubePromptShown: Boolean
         get() = sp.getBoolean("smart_tube_prompt_shown", false)
         set(value) = sp.edit().putBoolean("smart_tube_prompt_shown", value).apply()
@@ -114,4 +124,11 @@ class Prefs(context: Context) {
     var blockQuic: Boolean
         get() = sp.getBoolean("block_quic", false)
         set(value) = sp.edit().putBoolean("block_quic", value).apply()
+
+    /** Включена ли стратегия (по умолчанию true). */
+    fun getStrategyEnabled(id: String): Boolean = sp.getBoolean("strategy_enabled_$id", true)
+
+    fun setStrategyEnabled(id: String, enabled: Boolean) {
+        sp.edit().putBoolean("strategy_enabled_$id", enabled).apply()
+    }
 }

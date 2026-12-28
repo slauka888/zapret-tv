@@ -23,6 +23,11 @@ class StrategyRepository(private val context: Context, private val prefs: Prefs)
     var results: Map<String, StrategyResult> = emptyMap()
         private set
 
+    /** Включены ли стратегии (id -> enabled). Хранится в prefs, восстанавливается при reload. */
+    @Volatile
+    var enabledStrategies: Map<String, Boolean> = emptyMap()
+        private set
+
     private val cacheFile: File get() = File(context.filesDir, "strategies_cache.json")
     private val resultsFile: File get() = File(context.filesDir, "results.json")
 
@@ -33,24 +38,75 @@ class StrategyRepository(private val context: Context, private val prefs: Prefs)
 
     @Synchronized
     fun reload() {
-        val cached = cacheFile.takeIf { it.exists() && it.length() > 0 }?.let {
-            try { parseJson(it.readText(Charsets.UTF_8), "обновлённый набор") } catch (_: Exception) { null }
-        }
-        val loaded = cached ?: try {
+        // Считаем количество стратегий во встроенном наборе (без парсинга side-effects).
+        val bundledCount = try {
             val text = context.assets.open("strategies.json").bufferedReader(Charsets.UTF_8).use { it.readText() }
-            parseJson(text, "встроенный набор")!!
-        } catch (_: Exception) {
-            null
+            JSONObject(text).optJSONArray("strategies")?.length() ?: 0
+        } catch (_: Exception) { 0 }
+        // Кэш используем только если в нём БОЛЬШЕ стратегий, чем во встроенном.
+        val cachedText = cacheFile.takeIf { it.exists() && it.length() > 0 }?.readText(Charsets.UTF_8)
+        val cachedCount = cachedText?.let { try { JSONObject(it).optJSONArray("strategies")?.length() ?: 0 } catch (_: Exception) { 0 } } ?: 0
+        val useCache = cachedText != null && cachedCount > bundledCount
+        val loaded = if (useCache) {
+            try { parseJson(cachedText!!, "обновлённый набор") } catch (_: Exception) { null }
+        } else {
+            try {
+                val text = context.assets.open("strategies.json").bufferedReader(Charsets.UTF_8).use { it.readText() }
+                parseJson(text, "встроенный набор")!!
+            } catch (_: Exception) { null }
         }
         strategies = loaded ?: listOf(
             Strategy("flowseal", "YouTube: Disorder 1 + TLSrec 3+SNI", "-d1 -r3+s -a1")
         )
+        // Применить сохранённые флаги включения/выключения к только что загруженным стратегиям.
+        applyEnabledFlags()
+    }
+
+    /** Включенные только стратегии (для автотеста и отображения). */
+    fun enabledStrategiesList(): List<Strategy> = strategies.filter { isEnabled(it.id) }
+
+    /** Проверка: включена ли стратегия. По умолчанию — включена. */
+    fun isEnabled(id: String): Boolean = enabledStrategies[id] ?: true
+
+    /** Переключить флаг включения стратегии и сохранить в prefs. */
+    fun toggleEnabled(id: String) {
+        val now = !isEnabled(id)
+        val map = HashMap(enabledStrategies)
+        map[id] = now
+        enabledStrategies = map
+        prefs.setStrategyEnabled(id, now)
+        // Если выключили текущую выбранную — переключим на первую включенную.
+        if (!now && strategies.any { it.id == prefs.selectedStrategy }) {
+            val firstEnabled = enabledStrategiesList().firstOrNull()?.id
+            if (firstEnabled != null && firstEnabled != prefs.selectedStrategy) {
+                prefs.selectedStrategy = firstEnabled
+            }
+        }
+    }
+
+    private fun applyEnabledFlags() {
+        val changed = strategies.any { s -> prefs.getStrategyEnabled(s.id) != isEnabled(s.id) }
+        if (!changed) return
+        val map = HashMap<String, Boolean>()
+        for (s in strategies) {
+            map[s.id] = prefs.getStrategyEnabled(s.id)
+        }
+        enabledStrategies = map
     }
 
     @Synchronized
     fun selected(): Strategy {
         val id = prefs.selectedStrategy
-        return strategies.firstOrNull { it.id == id } ?: strategies.first()
+        val s = strategies.firstOrNull { it.id == id }
+        if (s != null && s.enabled) return s
+        // Выбранная стратегия отключена или не найдена — берём первую включенную.
+        val firstEnabled = enabledStrategiesList().firstOrNull()
+        if (firstEnabled != null) {
+            prefs.selectedStrategy = firstEnabled.id
+            return firstEnabled
+        }
+        // Все отключены — вернём любую (фолбэк).
+        return s ?: strategies.first()
     }
 
     fun select(id: String) {

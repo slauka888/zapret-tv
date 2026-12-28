@@ -88,6 +88,7 @@ class UpdateManager(
     private val strategiesSourceFile: File get() = File(context.filesDir, "strategies_remote_source.txt")
 
     val apkFile: File get() = File(updatesDir, "update.apk")
+    val smartTubeApkFile: File get() = File(updatesDir, "smarttube.apk")
 
     init {
         ensureDirs()
@@ -449,5 +450,118 @@ class UpdateManager(
         downloadProgress = -1
         downloadMessage = ""
         downloadError = null
+    }
+
+    /**
+     * Download SmartTube APK from a direct URL (GitHub latest-release asset).
+     * No SHA check: GitHub does not publish asset hashes. Validates the ZIP
+     * header so a truncated/error page is not offered for installation.
+     * Call from a worker thread. Returns the target file on success, null on failure.
+     */
+    /** Fetch the latest SmartTube APK download URL from GitHub Releases API. */
+    fun fetchSmartTubeApkUrl(): String? {
+        return try {
+            val conn = URL("https://api.github.com/repos/yuliskov/SmartTube/releases/latest").openConnection() as HttpURLConnection
+            conn.requestMethod = "GET"
+            conn.connectTimeout = 15000
+            conn.readTimeout = 15000
+            conn.setRequestProperty("Accept", "application/vnd.github+json")
+            conn.setRequestProperty("User-Agent", "ZapretTV/" + BuildConfig.VERSION_NAME)
+            if (conn.responseCode !in 200..299) return null
+            val bytes = conn.inputStream.readBytes()
+            val root = JSONObject(String(bytes, Charsets.UTF_8))
+            val assets = root.optJSONArray("assets") ?: return null
+            for (i in 0 until assets.length()) {
+                val a = assets.optJSONObject(i) ?: continue
+                val name = a.optString("name")
+                if (name.endsWith(".apk", ignoreCase = true)) {
+                    return a.optString("browser_download_url")
+                }
+            }
+            null
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    fun downloadSmartTubeApk(url: String, cancelled: () -> Boolean = { false }): File? {
+        if (downloading) return null
+        downloading = true
+        downloadProgress = 0
+        downloadMessage = "Подключение к GitHub…"
+        downloadError = null
+        val target = smartTubeApkFile
+        val part = File(updatesDir, "smarttube.apk.part")
+        var conn: HttpURLConnection? = null
+        try {
+            ensureDirs()
+            if (!url.startsWith("https://", ignoreCase = true)) throw IllegalStateException("Поддерживается только HTTPS")
+            if (part.exists()) part.delete()
+            if (target.exists()) target.delete()
+            conn = URL(url).openConnection() as HttpURLConnection
+            conn.requestMethod = "GET"
+            conn.connectTimeout = 15000
+            conn.readTimeout = 25000
+            conn.instanceFollowRedirects = true
+            conn.useCaches = false
+            conn.setRequestProperty("User-Agent", "ZapretTV/" + BuildConfig.VERSION_NAME)
+            conn.setRequestProperty("Accept", "application/vnd.android.package-archive,*/*")
+            val code = conn.responseCode
+            if (code !in 200..299) throw IllegalStateException("HTTP $code")
+            val total = conn.contentLengthLong
+            conn.inputStream.use { input ->
+                FileOutputStream(part).use { out ->
+                    val buf = ByteArray(65536)
+                    var done = 0L
+                    var lastPercent = -1
+                    while (true) {
+                        if (cancelled()) {
+                            downloadMessage = "Загрузка отменена"
+                            downloadProgress = -1
+                            return null
+                        }
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        out.write(buf, 0, n)
+                        done += n
+                        if (total > 0) {
+                            val pct = ((done * 100) / total).toInt().coerceIn(0, 100)
+                            if (pct != lastPercent) {
+                                lastPercent = pct
+                                downloadProgress = pct
+                                downloadMessage = "Загрузка SmartTube… $pct% (${done / 1024} КБ)"
+                            }
+                        } else {
+                            downloadMessage = "Загрузка SmartTube… ${done / 1024} КБ"
+                        }
+                        if (done > 300L * 1024 * 1024) throw IllegalStateException("Файл слишком большой")
+                    }
+                }
+            }
+            // Validate minimal ZIP header ("PK\u0003\u0004").
+            val header = ByteArray(4)
+            java.io.FileInputStream(part).use { it.read(header) }
+            if (header[0] != 'P'.code.toByte() || header[1] != 'K'.code.toByte()) {
+                throw IllegalStateException("Файл не является APK")
+            }
+            if (part.length() < 100 * 1024) throw IllegalStateException("APK слишком маленький")
+            if (target.exists()) target.delete()
+            if (!part.renameTo(target)) {
+                part.copyTo(target, overwrite = true)
+                part.delete()
+            }
+            downloadProgress = 100
+            downloadMessage = "SmartTube APK готов к установке"
+            return target
+        } catch (t: Throwable) {
+            try { if (part.exists()) part.delete() } catch (_: Exception) {}
+            downloadError = t.message ?: "ошибка загрузки"
+            downloadMessage = "Ошибка загрузки SmartTube: ${downloadError}"
+            downloadProgress = -1
+            return null
+        } finally {
+            try { conn?.disconnect() } catch (_: Exception) {}
+            downloading = false
+        }
     }
 }

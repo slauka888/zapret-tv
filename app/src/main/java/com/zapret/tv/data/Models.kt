@@ -6,7 +6,8 @@ data class Strategy(
     val id: String,
     val name: String,
     val args: String,
-    val note: String = ""
+    val note: String = "",
+    val enabled: Boolean = true
 )
 
 data class StrategyResult(

@@ -157,16 +157,32 @@ class MainActivity : Activity(), AppController.Listener {
     // ------------------------------------------------------------ actions used by screens
 
     fun toggleVpn() {
-        Log.d("ZapretTV", "toggleVpn() called. state=${AppController.vpnState} proxyOnly=${AppController.prefs.proxyOnly}")
-        when (AppController.vpnState) {
-            AppController.VpnState.RUNNING, AppController.VpnState.STARTING -> AppController.stopVpn()
-            AppController.VpnState.STOPPING -> AppController.toast("Подождите, VPN останавливается…")
-            AppController.VpnState.STOPPED -> {
-                if (AppController.testing) {
-                    AppController.toast("Идёт автотест стратегий — дождитесь завершения или остановите его")
-                    return
+        Log.d("ZapretTV", "toggleVpn() called. vpnState=${AppController.vpnState} proxyState=${AppController.proxyState} proxyMode=${AppController.prefs.proxyMode}")
+        if (AppController.prefs.proxyMode) {
+            // Вариант А: локальный SOCKS5-прокси без VpnService
+            when (AppController.proxyState) {
+                AppController.ProxyState.RUNNING, AppController.ProxyState.STARTING -> AppController.stopProxy()
+                AppController.ProxyState.STOPPING -> AppController.toast("Подождите, прокси останавливается…")
+                AppController.ProxyState.STOPPED -> {
+                    if (AppController.testing) {
+                        AppController.toast("Идёт автотест стратегий — дождитесь завершения или остановите его")
+                        return
+                    }
+                    AppController.startProxy()
                 }
-                startVpnWithConsent()
+            }
+        } else {
+            // Вариант Б: VpnService + TUN
+            when (AppController.vpnState) {
+                AppController.VpnState.RUNNING, AppController.VpnState.STARTING -> AppController.stopVpn()
+                AppController.VpnState.STOPPING -> AppController.toast("Подождите, VPN останавливается…")
+                AppController.VpnState.STOPPED -> {
+                    if (AppController.testing) {
+                        AppController.toast("Идёт автотест стратегий — дождитесь завершения или остановите его")
+                        return
+                    }
+                    startVpnWithConsent()
+                }
             }
         }
     }
@@ -245,6 +261,50 @@ class MainActivity : Activity(), AppController.Listener {
             grantUriPermission("com.google.android.packageinstaller", uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
         } catch (_: Throwable) {
         }
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, "application/vnd.android.package-archive")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        try {
+            startActivity(intent)
+        } catch (t: Throwable) {
+            AppController.toast("Не удалось открыть установщик: ${t.message}")
+        }
+    }
+
+    /** Install the downloaded SmartTube APK via the file provider. */
+    fun installSmartTubeApk() {
+        val file = AppController.updates.smartTubeApkFile
+        if (!file.exists() || file.length() < 100 * 1024) {
+            AppController.toast("SmartTube APK ещё не скачан")
+            return
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {
+            AppController.toast("Разрешите установку неизвестных приложений для Zapret TV и вернитесь")
+            try {
+                startActivity(Intent(
+                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:$packageName")
+                ))
+            } catch (_: Throwable) {
+                try {
+                    startActivity(Intent(Settings.ACTION_SECURITY_SETTINGS))
+                } catch (_: Throwable) {
+                }
+            }
+            return
+        }
+        val uri = Uri.Builder()
+            .scheme("content")
+            .authority("$packageName.apkprovider")
+            .appendPath("smarttube.apk")
+            .build()
+        try {
+            grantUriPermission("com.android.packageinstaller", uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        } catch (_: Throwable) {}
+        try {
+            grantUriPermission("com.google.android.packageinstaller", uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        } catch (_: Throwable) {}
         val intent = Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(uri, "application/vnd.android.package-archive")
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
