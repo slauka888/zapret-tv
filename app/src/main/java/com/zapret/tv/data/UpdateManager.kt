@@ -6,6 +6,8 @@ import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
+import java.net.InetSocketAddress
+import java.net.Proxy
 import java.net.URL
 import java.security.MessageDigest
 
@@ -90,6 +92,15 @@ class UpdateManager(
     val apkFile: File get() = File(updatesDir, "update.apk")
     val smartTubeApkFile: File get() = File(updatesDir, "smarttube.apk")
 
+    /** SOCKS5-прокси ByeDPI (Вариант А), если режим прокси включён. Иначе NO_PROXY. */
+    private fun socketProxy(): Proxy {
+        return if (prefs.proxyMode) {
+            Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", prefs.proxyPort))
+        } else {
+            Proxy.NO_PROXY
+        }
+    }
+
     init {
         ensureDirs()
         // If the downloaded APK matches the currently installed version, drop it.
@@ -108,7 +119,7 @@ class UpdateManager(
     fun fetch(url: String, timeoutMs: Int = 12000, maxBytes: Int = 3_000_000): FetchResult {
         var conn: HttpURLConnection? = null
         return try {
-            conn = URL(url).openConnection() as HttpURLConnection
+            conn = URL(url).openConnection(socketProxy()) as HttpURLConnection
             conn.requestMethod = "GET"
             conn.connectTimeout = timeoutMs
             conn.readTimeout = timeoutMs
@@ -369,7 +380,7 @@ class UpdateManager(
             ensureDirs()
             if (!info.url.startsWith("https://", ignoreCase = true)) throw IllegalStateException("Поддерживается только HTTPS")
             if (part.exists()) part.delete()
-            conn = URL(info.url).openConnection() as HttpURLConnection
+            conn = URL(info.url).openConnection(socketProxy()) as HttpURLConnection
             conn.requestMethod = "GET"
             conn.connectTimeout = 15000
             conn.readTimeout = 20000
@@ -461,10 +472,11 @@ class UpdateManager(
     /** Fetch the latest SmartTube APK download URL from GitHub Releases API. */
     fun fetchSmartTubeApkUrl(): String? {
         return try {
-            val conn = URL("https://api.github.com/repos/yuliskov/SmartTube/releases/latest").openConnection() as HttpURLConnection
+            val conn = URL("https://api.github.com/repos/yuliskov/SmartTube/releases/latest").openConnection(socketProxy()) as HttpURLConnection
             conn.requestMethod = "GET"
             conn.connectTimeout = 15000
             conn.readTimeout = 15000
+            conn.instanceFollowRedirects = true
             conn.setRequestProperty("Accept", "application/vnd.github+json")
             conn.setRequestProperty("User-Agent", "ZapretTV/" + BuildConfig.VERSION_NAME)
             if (conn.responseCode !in 200..299) return null
@@ -484,7 +496,7 @@ class UpdateManager(
         }
     }
 
-    fun downloadSmartTubeApk(url: String, cancelled: () -> Boolean = { false }): File? {
+    fun downloadSmartTubeApk(url: String, cancelled: () -> Boolean = { false }, onProgress: ((Int, String) -> Unit)? = null): File? {
         if (downloading) return null
         downloading = true
         downloadProgress = 0
@@ -498,7 +510,9 @@ class UpdateManager(
             if (!url.startsWith("https://", ignoreCase = true)) throw IllegalStateException("Поддерживается только HTTPS")
             if (part.exists()) part.delete()
             if (target.exists()) target.delete()
-            conn = URL(url).openConnection() as HttpURLConnection
+            // SmartTube APK download does NOT need ByeDPI desync — it's just a file download.
+            // ByeDPI TLS desync would break the HTTPS handshake to GitHub assets.
+            conn = URL(url).openConnection(Proxy.NO_PROXY) as HttpURLConnection
             conn.requestMethod = "GET"
             conn.connectTimeout = 15000
             conn.readTimeout = 25000
@@ -518,6 +532,7 @@ class UpdateManager(
                         if (cancelled()) {
                             downloadMessage = "Загрузка отменена"
                             downloadProgress = -1
+                            onProgress?.invoke(-1, downloadMessage)
                             return null
                         }
                         val n = input.read(buf)
@@ -530,9 +545,11 @@ class UpdateManager(
                                 lastPercent = pct
                                 downloadProgress = pct
                                 downloadMessage = "Загрузка SmartTube… $pct% (${done / 1024} КБ)"
+                                onProgress?.invoke(pct, downloadMessage)
                             }
                         } else {
                             downloadMessage = "Загрузка SmartTube… ${done / 1024} КБ"
+                            onProgress?.invoke(-1, downloadMessage)
                         }
                         if (done > 300L * 1024 * 1024) throw IllegalStateException("Файл слишком большой")
                     }
@@ -552,12 +569,14 @@ class UpdateManager(
             }
             downloadProgress = 100
             downloadMessage = "SmartTube APK готов к установке"
+            onProgress?.invoke(100, downloadMessage)
             return target
         } catch (t: Throwable) {
             try { if (part.exists()) part.delete() } catch (_: Exception) {}
             downloadError = t.message ?: "ошибка загрузки"
             downloadMessage = "Ошибка загрузки SmartTube: ${downloadError}"
             downloadProgress = -1
+            onProgress?.invoke(-1, downloadMessage)
             return null
         } finally {
             try { conn?.disconnect() } catch (_: Exception) {}

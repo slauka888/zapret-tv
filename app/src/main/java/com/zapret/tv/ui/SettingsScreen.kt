@@ -1,6 +1,7 @@
 package com.zapret.tv.ui
 
 import android.app.AlertDialog
+import android.app.ProgressDialog
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
@@ -183,7 +184,7 @@ class SettingsScreen(activity: MainActivity) : BaseScreen(activity) {
         smartTubeRow = rowCard(
             "SmartTube — YouTube через SOCKS5",
             lanIpPort(),
-            "В настройках SmartTube укажите SOCKS5-прокси на этот адрес, затем нажмите карточку, чтобы запустить SmartTube. Приложение должно быть установлено отдельно (com.teamsmart.videomanager.tv).",
+            "Укажите в SmartTube SOCKS5-прокси: " + lanIpPort() + ". Затем нажмите, чтобы запустить SmartTube.",
             11.5f
         ) { launchSmartTube() }
         content.addView(smartTubeRow)
@@ -425,55 +426,100 @@ class SettingsScreen(activity: MainActivity) : BaseScreen(activity) {
         }
     }
 
-    /** Ask the user how to get SmartTube: download APK from GitHub latest release, or open the release page in a browser. */
+    /** Ask the user how to get SmartTube: download APK from GitHub latest release. */
     private fun showSmartTubeDownloadDialog() {
-        val items = arrayOf(
-            "Скачать SmartTube APK с GitHub (последний релиз)",
-            "Открыть страницу релиза в браузере",
-            "Отмена"
-        )
         AlertDialog.Builder(activity).apply {
             setTitle("SmartTube не установлен")
-            setMessage("Выберите способ получить SmartTube (YouTube для ТВ через SOCKS5-прокси Zapret TV).")
-            setItems(items) { _, which ->
-                when (which) {
-                    0 -> downloadSmartTubeApk()
-                    1 -> openSmartTubeReleasePage()
-                    2 -> {}
-                }
+            setMessage("Скачать SmartTube APK с GitHub?\n(YouTube для ТВ через SOCKS5-прокси Zapret TV)")
+            setPositiveButton("Скачать") { _, _ ->
+                downloadSmartTubeApk()
             }
+            setNegativeButton("Отмена") { _, _ -> }
             setCancelable(true)
             show()
         }
     }
 
+    private var smartTubeProgress: ProgressDialog? = null
+
     private fun downloadSmartTubeApk() {
-        val thread = Thread({
-            AppController.toast("Получаю ссылку на SmartTube…")
-            val url = AppController.updates.fetchSmartTubeApkUrl()
-            if (url == null) {
-                activity.runOnUiThread {
-                    AppController.toast("Не удалось получить ссылку. Открываю страницу релиза…")
-                    openSmartTubeReleasePage()
-                }
-                return@Thread
+        val p = AppController.prefs
+        if (p.proxyMode && AppController.proxyState != AppController.ProxyState.RUNNING) {
+            AppController.toast("Прокси не запущен. Включите обход на главном экране, затем попробуйте снова.")
+            return
+        }
+        smartTubeProgress = ProgressDialog(activity).apply {
+            setTitle("Скачивание SmartTube")
+            setMessage("Получаю ссылку на GitHub…")
+            setProgressStyle(ProgressDialog.STYLE_HORIZONTAL)
+            setMax(100)
+            setProgress(0)
+            setCancelable(true)
+            setCanceledOnTouchOutside(false)
+            setButton(ProgressDialog.BUTTON_NEGATIVE, "Отмена") { _, _ ->
+                cancelSmartTubeDownload()
             }
-            Log.d("ZapretTV", "SettingsScreen: download SmartTube APK from $url")
-            activity.runOnUiThread { AppController.toast("Скачиваю SmartTube APK…") }
-            val file = AppController.updates.downloadSmartTubeApk(url)
-            activity.runOnUiThread {
-                if (file != null && file.exists()) {
-                    AppController.toast("SmartTube APK скачан. Открываю установщик…")
-                    activity.installSmartTubeApk()
-                } else {
-                    val err = AppController.updates.downloadError
-                    AppController.toast("Не удалось скачать SmartTube: ${err ?: "ошибка"}")
-                    openSmartTubeReleasePage()
+            show()
+        }
+        var cancelled = false
+        val thread = Thread({
+            try {
+                Log.d("ZapretTV", "SmartTube download started. proxyMode=${p.proxyMode}, proxyState=${AppController.proxyState}")
+                activity.runOnUiThread {
+                    smartTubeProgress?.setMessage("Получаю ссылку на GitHub…")
+                }
+                val url = AppController.updates.fetchSmartTubeApkUrl()
+                if (url == null || cancelled) {
+                    activity.runOnUiThread {
+                        smartTubeProgress?.dismiss()
+                        smartTubeProgress = null
+                        Log.d("ZapretTV", "SmartTube: fetch URL returned null")
+                        AppController.toast("Не удалось получить ссылку со SmartTube. Проверьте интернет и попробуйте снова.")
+                    }
+                    return@Thread
+                }
+                Log.d("ZapretTV", "SmartTube: URL=$url")
+                activity.runOnUiThread {
+                    smartTubeProgress?.setMessage("Скачиваю SmartTube APK…")
+                }
+                val file = AppController.updates.downloadSmartTubeApk(url, cancelled = { cancelled }) { pct, msg ->
+                    activity.runOnUiThread {
+                        if (pct >= 0) {
+                            smartTubeProgress?.setProgress(pct)
+                            smartTubeProgress?.setMessage(msg)
+                        } else {
+                            smartTubeProgress?.setMessage(msg)
+                        }
+                    }
+                }
+                activity.runOnUiThread {
+                    smartTubeProgress?.dismiss()
+                    smartTubeProgress = null
+                    if (!cancelled && file != null && file.exists()) {
+                        Log.d("ZapretTV", "SmartTube: downloaded ${file.length()} bytes")
+                        AppController.toast("SmartTube APK скачан (${(file.length() / 1024 / 1024)} МБ). Открываю установщик…")
+                        activity.installSmartTubeApk()
+                    } else if (!cancelled) {
+                        val err = AppController.updates.downloadError
+                        Log.e("ZapretTV", "SmartTube download failed: $err")
+                        AppController.toast("Не удалось скачать SmartTube: ${err ?: "ошибка"}. Попробуйте снова.")
+                    }
+                }
+            } catch (e: Exception) {
+                Log.e("ZapretTV", "SmartTube download thread crashed: ${e.message}", e)
+                activity.runOnUiThread {
+                    smartTubeProgress?.dismiss()
+                    smartTubeProgress = null
+                    AppController.toast("Ошибка скачивания SmartTube: ${e.message}")
                 }
             }
         }, "zapret-smarttube-download")
         thread.isDaemon = true
         thread.start()
+    }
+
+    private fun cancelSmartTubeDownload() {
+        smartTubeProgress?.setMessage("Отмена загрузки…")
     }
 
     private fun openSmartTubeReleasePage() {
