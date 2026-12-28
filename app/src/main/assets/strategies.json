@@ -326,6 +326,36 @@
       "id": "s60",
       "name": "60. Disorder 7",
       "args": "-d7 -a1"
+    },
+    {
+      "id": "comm-yt-taforever",
+      "name": "Сообщество: YouTube (TAforever, Ростелеком СПб)",
+      "args": "-Kt,h -n youtube.com -d1 -d3+s -s6+s -d9+s -s12+s -d15+s -s20+s -d25+s -s30+s -d35+s -t15 -b4500 -r1+s -Mh,d -a1",
+      "note": "Из byedpi#432. DNS 1.1.1.1 / 8.8.8.8. Может быть с подвисаниями видео."
+    },
+    {
+      "id": "comm-yt-serg",
+      "name": "Сообщество: YouTube (serg-razuvaev, Ростелеком)",
+      "args": "-Kt,h -s443+s -d443+s -a1",
+      "note": "Из byedpi#432. DNS 1.1.1.1."
+    },
+    {
+      "id": "comm-yt-deluxe",
+      "name": "Сообщество: YouTube (Deluxe8135, Ростелеком)",
+      "args": "-d1 -d3+s -s6+s -d9+s -s12+s -d15+s -s20+s -d25+s -s30+s -d35+s -r1+s -a1",
+      "note": "Из byedpi#432. DNS 8.8.8.8. Может быть с подвисаниями."
+    },
+    {
+      "id": "comm-yt-vasya",
+      "name": "Сообщество: YouTube (vasya197635-collab, Beeline)",
+      "args": "-s1 -q1 -f-1 -r1+s -d1+s -o1 -s29+s -a1",
+      "note": "Из byedpi#432. Упрощённая версия без Linux-only флагов."
+    },
+    {
+      "id": "comm-google-fake",
+      "name": "Сообщество: Fake SNI google.com + TTL 5",
+      "args": "-f64+se -t5 -n google.com -a1",
+      "note": "Из byedpi#432 (vasya). Подменяет SNI в фейке на google.com."
     }
   ]
 }

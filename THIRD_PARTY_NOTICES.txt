@@ -1,0 +1,38 @@
+Third-party notices for Zapret TV
+=================================
+
+This project includes or is derived from the following components.
+Their licenses are reproduced in the LICENSE file (GNU GPL v3 only) where required.
+
+1) hev-socks5-tunnel
+   Repository: https://github.com/heiher/hev-socks5-tunnel
+   License: GNU General Public License v3.0 (GPL-3.0-only)
+   Used as: prebuilt libhev-socks5-tunnel.so (SOCKS5 client / TUN bridge),
+   obtained from the ByeDPIAndroid distribution.
+
+2) ByeDPI
+   Repository: https://github.com/hufrea/byedpi
+   License: MIT
+   Source: app/src/main/cpp/byedpi/
+   Used as: the local DPI bypass engine (desync/TLS/QUIC logic).
+
+3) ByeDPIAndroid
+   Repository: https://github.com/romanvht/ByeDPIAndroid
+   License: GNU General Public License v3.0 (GPL-3.0-only)
+   Used as: the VPN service skeleton, JNI/telemetry glue, strategy lists and
+   the prebuilt hev-socks5-tunnel binary. The app's native bridge and service
+   code are based on this project.
+
+4) Flowseal zapret-discord-youtube
+   Repository: https://github.com/Flowseal/zapret-discord-youtube
+   Used as: downloadable domain lists and strategy examples.
+   See the upstream repository for its license and terms.
+
+5) Community strategies
+   Several strategy argument sets were taken from public discussions/issues
+   (notably hufrea/byedpi issue #432). They are provided as data only; the
+   upstream authors retain their rights.
+
+The app's own source code is licensed under the GNU General Public License v3.0
+(see LICENSE). If you distribute a build, include this notice and the license
+text, and provide the corresponding source (for example, this repository).

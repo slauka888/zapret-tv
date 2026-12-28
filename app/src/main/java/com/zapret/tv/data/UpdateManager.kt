@@ -7,12 +7,14 @@ import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.MessageDigest
 
 data class ApkInfo(
     val versionCode: Int,
     val versionName: String,
     val url: String,
-    val notes: String
+    val notes: String,
+    val sha256: String = ""
 )
 
 data class UpdateReport(
@@ -143,6 +145,13 @@ class UpdateManager(
         return !(head.startsWith("<!doctype") || head.startsWith("<html"))
     }
 
+    private fun normalizeSha256(v: String): String =
+        v.trim().removePrefix("sha256:").removePrefix("SHA256:").lowercase()
+
+    private fun sha256Hex(file: File): String =
+        MessageDigest.getInstance("SHA-256").digest(file.readBytes())
+            .joinToString("") { "%02x".format(it) }
+
     /** Perform a full content update check. Blocking; call from a worker thread. */
     fun checkAll(checkApk: Boolean = true): UpdateReport {
         checking = true
@@ -270,12 +279,14 @@ class UpdateManager(
                     versionCode = root.optInt("versionCode", 0),
                     versionName = root.optString("versionName").trim().ifEmpty { root.optString("version") },
                     url = root.optString("apkUrl"),
-                    notes = root.optString("notes")
+                    notes = root.optString("notes"),
+                    sha256 = normalizeSha256(root.optString("sha256"))
                 )
             } else {
                 // GitHub Releases API: /repos/<owner>/<repo>/releases/latest
                 val tag = root.optString("tag_name").trim().trimStart('v', 'V')
                 var apkUrl = ""
+                var apkSha256 = ""
                 val assets = root.optJSONArray("assets")
                 if (assets != null) {
                     for (i in 0 until assets.length()) {
@@ -283,6 +294,8 @@ class UpdateManager(
                         val n = a.optString("name")
                         if (n.endsWith(".apk", ignoreCase = true)) {
                             apkUrl = a.optString("browser_download_url")
+                            val d = a.optString("digest")
+                            if (d.startsWith("sha256:", ignoreCase = true)) apkSha256 = normalizeSha256(d)
                             break
                         }
                     }
@@ -291,24 +304,38 @@ class UpdateManager(
                     versionCode = 0,
                     versionName = tag,
                     url = apkUrl,
-                    notes = root.optString("body")
+                    notes = root.optString("body"),
+                    sha256 = normalizeSha256(root.optString("sha256")).ifEmpty { apkSha256 }
                 )
             }
-            if (info.url.isBlank()) {
-                apkInfo = null
-                apkMessage = "В манифесте нет ссылки на APK"
-                null
-            } else {
-                val newer = if (info.versionCode > 0) info.versionCode > BuildConfig.VERSION_CODE
-                else isNewerVersion(info.versionName, BuildConfig.VERSION_NAME)
-                if (newer) {
-                    apkInfo = info
-                    apkMessage = "Доступна версия ${info.versionName.ifBlank { info.versionCode.toString() }}"
-                    info
-                } else {
+            when {
+                info.url.isBlank() -> {
                     apkInfo = null
-                    apkMessage = "Установлена последняя версия"
+                    apkMessage = "В манифесте нет ссылки на APK"
                     null
+                }
+                !info.url.startsWith("https://", ignoreCase = true) -> {
+                    apkInfo = null
+                    apkMessage = "Ссылка на APK должна использовать HTTPS"
+                    null
+                }
+                info.sha256.isEmpty() -> {
+                    apkInfo = null
+                    apkMessage = "В манифесте нет SHA-256, обновление отменено"
+                    null
+                }
+                else -> {
+                    val newer = if (info.versionCode > 0) info.versionCode > BuildConfig.VERSION_CODE
+                    else isNewerVersion(info.versionName, BuildConfig.VERSION_NAME)
+                    if (newer) {
+                        apkInfo = info
+                        apkMessage = "Доступна версия ${info.versionName.ifBlank { info.versionCode.toString() }}"
+                        info
+                    } else {
+                        apkInfo = null
+                        apkMessage = "Установлена последняя версия"
+                        null
+                    }
                 }
             }
         } catch (t: Throwable) {
@@ -339,6 +366,7 @@ class UpdateManager(
         var conn: HttpURLConnection? = null
         try {
             ensureDirs()
+            if (!info.url.startsWith("https://", ignoreCase = true)) throw IllegalStateException("Поддерживается только HTTPS")
             if (part.exists()) part.delete()
             conn = URL(info.url).openConnection() as HttpURLConnection
             conn.requestMethod = "GET"
@@ -387,6 +415,10 @@ class UpdateManager(
                 throw IllegalStateException("Файл не является APK")
             }
             if (part.length() < 100 * 1024) throw IllegalStateException("APK слишком маленький")
+            val expectedSha = normalizeSha256(info.sha256)
+            if (expectedSha.isEmpty()) throw IllegalStateException("Нет SHA-256 для проверки обновления")
+            val actualSha = sha256Hex(part)
+            if (actualSha != expectedSha) throw IllegalStateException("SHA-256 не совпадает с манифестом")
             val target = apkFile
             if (target.exists()) target.delete()
             if (!part.renameTo(target)) {
