@@ -9,6 +9,7 @@ import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.util.Log
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
@@ -156,6 +157,7 @@ class MainActivity : Activity(), AppController.Listener {
     // ------------------------------------------------------------ actions used by screens
 
     fun toggleVpn() {
+        Log.d("ZapretTV", "toggleVpn() called. state=${AppController.vpnState} proxyOnly=${AppController.prefs.proxyOnly}")
         when (AppController.vpnState) {
             AppController.VpnState.RUNNING, AppController.VpnState.STARTING -> AppController.stopVpn()
             AppController.VpnState.STOPPING -> AppController.toast("Подождите, VPN останавливается…")
@@ -170,14 +172,17 @@ class MainActivity : Activity(), AppController.Listener {
     }
 
     private fun startVpnWithConsent() {
+        Log.d("ZapretTV", "startVpnWithConsent() called. proxyOnly=${AppController.prefs.proxyOnly}")
         val prepareIntent = try { VpnService.prepare(this) } catch (_: Throwable) { null }
         if (prepareIntent != null) {
+            Log.d("ZapretTV", "VpnService.prepare() returned intent - requesting VPN permission from user")
             try {
                 startActivityForResult(prepareIntent, REQ_VPN)
             } catch (t: Throwable) {
                 AppController.toast("Не удалось открыть запрос разрешения VPN: ${t.message}")
             }
         } else {
+            Log.d("ZapretTV", "VpnService.prepare() returned null - already has permission, starting VPN directly")
             AppController.startVpn()
         }
     }
@@ -186,10 +191,12 @@ class MainActivity : Activity(), AppController.Listener {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == REQ_VPN) {
+            Log.d("ZapretTV", "onActivityResult REQ_VPN resultCode=$resultCode")
             if (resultCode == Activity.RESULT_OK) {
                 AppController.startVpn()
             } else {
                 AppController.toast("Без разрешения VPN DPI-обход не запустится")
+                Log.d("ZapretTV", "VPN permission denied by user")
             }
         }
     }

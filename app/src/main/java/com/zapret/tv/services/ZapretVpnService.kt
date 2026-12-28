@@ -209,6 +209,7 @@ class ZapretVpnService : VpnService() {
     private fun isStopRequested(): Boolean = synchronized(lock) { stopRequested }
 
     private fun doStart() {
+        Log.d(TAG, "doStart() entered. proxyOnly=${AppController.prefs.proxyOnly} blockQuic=${AppController.prefs.blockQuic}")
         try {
             if (isStopRequested()) throw StartAbort(null)
             val strategy = AppController.strategies.selected()
@@ -218,9 +219,11 @@ class ZapretVpnService : VpnService() {
             val bindAddress = if (proxyOnly) "0.0.0.0" else "127.0.0.1"
             val args = AppController.strategies.resolveArgs(strategy, PROXY_PORT, bindAddress)
             val session = ProxySession(args, tag = "vpn", onEvent = { obj -> AppController.onTelemetryEvent(obj) })
+            Log.d(TAG, "ProxySession created, starting proxy...")
             synchronized(lock) { proxySession = session }
             session.start()
             val ready = session.awaitReady(PROXY_PORT, 5500L, cancelled = { isStopRequested() })
+            Log.d(TAG, "Proxy ready=$ready")
             if (!ready) {
                 if (isStopRequested()) throw StartAbort(null)
                 throw StartAbort("Прокси ByeDPI не запустился. Проверьте выбранную стратегию")
@@ -229,18 +232,22 @@ class ZapretVpnService : VpnService() {
 
             if (!proxyOnly) {
                 AppController.onVpnDetail("Создание VPN-туннеля…")
+                Log.d(TAG, "Building VPN interface (TUN)...")
                 val tunFd = buildVpnInterface()
                 synchronized(lock) { tun = tunFd }
+                Log.d(TAG, "TUN interface created, fd=${tunFd.fd}")
 
                 tunnelExit = null
                 val tt = Thread({
                     val rc = try {
                         val blockQuic = if (AppController.prefs.blockQuic) 1 else 0
+                        Log.d(TAG, "Starting hev tunnel (blockQuic=$blockQuic)...")
                         NativeEngine.nativeStartTunnelWithQuicBlock(NativeEngine.tunnelConfig(PROXY_PORT), tunFd.fd, blockQuic)
                     } catch (t: Throwable) {
                         Log.e(TAG, "hev tunnel crashed", t)
                         -99
                     }
+                    Log.d(TAG, "hev tunnel exited with code $rc")
                     tunnelExit = rc
                     onTunnelThreadExited(rc)
                 }, "zapret-tunnel")
@@ -261,6 +268,7 @@ class ZapretVpnService : VpnService() {
                 startAfterStop = false
             }
             AppController.onVpnRunning()
+            Log.d(TAG, "VPN/TUN started successfully. proxyOnly=$proxyOnly blockQuic=${AppController.prefs.blockQuic}")
             updateNotification(if (proxyOnly) "Прокси активен • ${strategy.name}" else "Обход активен • ${strategy.name}")
         } catch (abort: StartAbort) {
             cleanupEngine()
@@ -331,6 +339,7 @@ class ZapretVpnService : VpnService() {
     }
 
     private fun onTunnelThreadExited(rc: Int) {
+        Log.d(TAG, "onTunnelThreadExited(rc=$rc)")
         var schedule = false
         synchronized(lock) {
             if (phase == "RUNNING" && !stopRequested) {
@@ -348,6 +357,7 @@ class ZapretVpnService : VpnService() {
 
     /** Release native resources. Must run on the worker executor (or a cleanup thread). */
     private fun cleanupEngine() {
+        Log.d(TAG, "cleanupEngine() called")
         try { NativeEngine.nativeStopTunnel() } catch (_: Throwable) {}
         val tt = synchronized(lock) { tunnelThread.also { tunnelThread = null } }
         if (tt != null && tt !== Thread.currentThread()) {
@@ -369,9 +379,11 @@ class ZapretVpnService : VpnService() {
             phase = "IDLE"
             stopRequested = false
         }
+        Log.d(TAG, "cleanupEngine() done. phase=IDLE")
     }
 
     private fun buildVpnInterface(): ParcelFileDescriptor {
+        Log.d(TAG, "buildVpnInterface() - creating TUN builder")
         val builder = Builder()
         builder.setSession("Zapret TV")
         try {
@@ -386,6 +398,7 @@ class ZapretVpnService : VpnService() {
         builder.addAddress("10.10.10.10", 32)
         builder.addRoute("0.0.0.0", 0)
         if (AppController.prefs.ipv6) {
+            Log.d(TAG, "IPv6 enabled in TUN")
             builder.addAddress("fd00::1", 128)
             builder.addRoute("::", 0)
         }
@@ -393,6 +406,7 @@ class ZapretVpnService : VpnService() {
         if (dns.isNotEmpty()) {
             try {
                 builder.addDnsServer(dns)
+                Log.d(TAG, "DNS server set to $dns")
             } catch (t: Throwable) {
                 throw IllegalStateException("Некорректный DNS-сервер: $dns")
             }
@@ -405,6 +419,7 @@ class ZapretVpnService : VpnService() {
         } catch (t: Throwable) {
             Log.w(TAG, "addDisallowedApplication failed", t)
         }
+        Log.d(TAG, "Establishing TUN interface...")
         return builder.establish() ?: throw IllegalStateException("VPN не создан (нет разрешения?)")
     }
 

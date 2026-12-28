@@ -10,6 +10,7 @@ import com.zapret.tv.data.StrategyResult
 import com.zapret.tv.data.UpdateManager
 import com.zapret.tv.data.UpdateReport
 import com.zapret.tv.services.ZapretVpnService
+import android.util.Log
 import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -18,6 +19,8 @@ import java.util.concurrent.atomic.AtomicBoolean
  * the VPN service, strategy auto-testing and background updates.
  */
 object AppController {
+    private const val TAG = "ZapretTV"
+
     enum class VpnState { STOPPED, STARTING, RUNNING, STOPPING }
 
     interface Listener {
@@ -100,6 +103,7 @@ object AppController {
     }
 
     fun init(context: Context) {
+        Log.d(TAG, "AppController.init() called")
         appContext = context.applicationContext
         prefs = Prefs(appContext)
         strategies = StrategyRepository(appContext, prefs)
@@ -109,6 +113,7 @@ object AppController {
         updates = UpdateManager(appContext, prefs, strategies)
         tester = StrategyTester(prefs, strategies, services)
         testSummary = prefs.lastTestSummary
+        Log.d(TAG, "AppController.init() done. strategies=${strategies.strategies.size}, lastTestSummary='$testSummary'")
     }
 
     // ---------------------------------------------------------------- listeners
@@ -161,6 +166,7 @@ object AppController {
     /** Request VPN start. The caller (Activity) must have obtained VPN consent. */
     fun startVpn() {
         mainHandler.post {
+            Log.d(TAG, "startVpn() called. state=$vpnState testing=$testing")
             if (testing) {
                 toast("Идёт автотест стратегий — дождитесь завершения или остановите его")
                 return@post
@@ -170,18 +176,24 @@ object AppController {
                 vpnState = VpnState.STARTING
                 vpnDetail = "Запуск VPN…"
                 notifyNow()
+                Log.d(TAG, "Calling ZapretVpnService.start()")
                 ZapretVpnService.start(appContext)
+            } else {
+                Log.w(TAG, "startVpn() ignored: state=$vpnState")
             }
         }
     }
 
     fun stopVpn() {
         mainHandler.post {
+            Log.d(TAG, "stopVpn() called. state=$vpnState")
             if (vpnState == VpnState.RUNNING || vpnState == VpnState.STARTING) {
                 vpnState = VpnState.STOPPING
                 vpnDetail = "Остановка…"
                 notifyNow()
                 ZapretVpnService.stop(appContext)
+            } else {
+                Log.w(TAG, "stopVpn() ignored: state=$vpnState")
             }
         }
     }
@@ -189,6 +201,7 @@ object AppController {
     /** Stop and start again if the VPN is currently active (applies settings/strategy). */
     fun restartVpnIfRunning() {
         mainHandler.post {
+            Log.d(TAG, "restartVpnIfRunning() called. state=$vpnState testing=$testing")
             if (vpnState == VpnState.RUNNING || vpnState == VpnState.STARTING || vpnState == VpnState.STOPPING) {
                 if (testing) {
                     toast("Настройки применятся после завершения автотеста")
@@ -203,6 +216,8 @@ object AppController {
                 } else {
                     notifyNow()
                 }
+            } else {
+                Log.w(TAG, "restartVpnIfRunning() ignored: state=$vpnState")
             }
         }
     }
