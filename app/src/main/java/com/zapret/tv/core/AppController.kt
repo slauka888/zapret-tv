@@ -757,7 +757,7 @@ object AppController {
                         finish()
                         return@post
                     }
-                    if (vpnState == VpnState.STOPPED) {
+                    if (vpnState == VpnState.STOPPED && proxyState == ProxyState.STOPPED) {
                         val latch = java.util.concurrent.CountDownLatch(1)
                         startAutoTest(completion = { latch.countDown() }, restartAfter = false)
                         // Safety timeout: never keep JobScheduler waiting forever.
@@ -766,6 +766,7 @@ object AppController {
                             finish()
                         }, "zapret-job-wait").apply { isDaemon = true; start() }
                     } else {
+                        // Do not tear down a user-started local SOCKS5 proxy in the background.
                         prefs.pendingAutoTest = true
                         finish()
                     }
