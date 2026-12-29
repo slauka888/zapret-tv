@@ -67,6 +67,11 @@ internal fun isSuccessfulHttpProbe(statusCode: Int, declaredBytes: Long, downloa
     return downloadedBytes >= requiredBytes
 }
 
+internal fun qualifiesForStrategySelection(result: StrategyResult, requireYoutube: Boolean): Boolean {
+    if (!requireYoutube) return result.passed > 0
+    return (result.serviceResults["youtube"]?.passed ?: 0) > 0
+}
+
 /**
  * Runs each enabled service's probe targets through a temporary local ByeDPI
  * SOCKS5 proxy. A failed first target never suppresses checks of the remaining targets.
@@ -103,6 +108,7 @@ class StrategyTester(
         }
         val list = strategies.enabledStrategiesList().toList()
         val total = list.size
+        val requireYoutube = groups.any { it.serviceId == "youtube" }
         Log.d(TAG, "Auto-test started. strategies=" + total + " probes=" + targets.size +
             " services=" + groups.map { it.serviceId } + " timeout=" + prefs.testTimeoutMs)
         val timeout = prefs.testTimeoutMs.coerceIn(800, 8000)
@@ -164,7 +170,7 @@ class StrategyTester(
             onResult(r)
             Log.d(TAG, "Strategy " + strategy.id + " result: passed=" + r.passed + "/" + r.total +
                 " avgMs=" + r.avgMs + " score=" + r.score)
-            if (r.passed > 0 && (best == null || r.score > best.score)) {
+            if (qualifiesForStrategySelection(r, requireYoutube) && (best == null || r.score > best.score)) {
                 best = r
                 bestName = strategy.name
             }
