@@ -11,7 +11,7 @@ import java.util.concurrent.TimeUnit
  * Отправляет бинарный DNS-пакет (wire format) через HTTP POST.
  */
 class DoHClient(
-    private val dohUrl: String = "https://1.1.1.1/dns-query",
+    private val dohUrl: String = "https://cloudflare-dns.com/dns-query",
     private val bootstrapIp: String? = "1.1.1.1",
     private val socksProxyHost: String? = "127.0.0.1",
     private val socksProxyPort: Int = 1080
