@@ -168,6 +168,7 @@ internal class DiagnosticsUploader(context: Context) {
     }
 
     private fun messageFor(error: String, status: Int = 0): String = when (error) {
+        "pairing_not_configured" -> "Сервер сопряжения ещё не настроен. Повторите попытку позже."
         "pairing_code_invalid" -> "Код сопряжения неверный или срок его действия истёк."
         "pairing_code_used" -> "Этот одноразовый код уже использован. Нужен новый код сопряжения."
         "pairing_rate_limited" -> "Слишком много попыток сопряжения. Повторите позже."
