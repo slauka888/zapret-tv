@@ -25,36 +25,22 @@ Known test device: HARTENS HTY-55UHD06B-S2, Android 9, 32-bit ARM (`armeabi-v7a`
 - Active work branch: `work/diagnostics-hardening`.
 - Draft PR #3: https://github.com/slauka888/zapret-tv/pull/3
 - PR base / unchanged Stable master SHA at last check: `78d3e979e561085179e79c2b4717086809ef6722`.
-- Last functional-code head before documentation-only commits: `9e618f9e7ac25c43493fe4e6eb5a739a47e900d4`. The current branch head must always be queried live; do not treat this documentation snapshot as the latest SHA.
+- Last functional-code head before restoring Developer updates: `9e618f9e7ac25c43493fe4e6eb5a739a47e900d4`. Current branch head must always be queried live; do not treat this documentation snapshot as the latest SHA.
 - Actions run #206 on the functional-code head: success (tests, lint, debug APK, artifact upload). Artifact: `zapret-tv-1.1.0-debug`, about 2.74 MB. This confirms compilation and artifact upload only; it does **not** confirm the installed Developer channel can update.
 - Documentation commits added `AGENTS.md` and this handoff. Actions run #207 for the documentation head was queued at last check; re-check before relying on its result.
 - PR #3 remains Draft and unmerged. Keep it that way until the user authorizes otherwise.
 
-## Critical update-channel regression to fix
+## Developer update channel — restored, awaiting CI verification
 
-The user currently has Developer build `1.1.0-dev.184` installed and expects in-app update checking to find subsequent Developer builds.
+The Developer self-update path was missing from the diagnostics-hardening branch and has now been restored in the current working changes.
 
-The current `work/diagnostics-hardening` branch has accidentally lost the Developer update-channel integration:
-
-1. Its current `.github/workflows/build.yml` builds `assembleDebug` on pull requests and uploads `zapret-tv-1.1.0-debug.apk` as an Actions artifact. There is no `publish-developer` job.
-2. Its current `app/build.gradle` applies `applicationIdSuffix ".debug"` and `versionNameSuffix "-debug"`, but does not configure the persistent Developer signing key or monotonically increasing Developer versionCode.
-3. Its current `Prefs.apkManifestUrl` defaults to an empty string; current `UpdateManager.checkApkManifest()` only handles a JSON object / latest-release object and does not parse the Developer prerelease list.
-4. Therefore the current successful Actions artifact is **not** an update that build 184 can discover or reliably install over.
-
-A previously working Developer-channel implementation exists in commit `40ce46085d48aa657c76eca1fc821b6f42bf05aa` on branch `fix/master-reliability` (Actions run #184 / Developer build 184). Inspect it as a reference before implementing; do not blindly copy the whole old branch over newer work.
-
-The previously working channel had these coupled requirements:
-
-- Same Developer application ID: `com.zapret.tv.debug`.
-- Persistent Developer-only signing identity; preserve it exactly for updates. It is separate from the production Stable key and must never sign Stable releases.
-- Developer versionName pattern: `1.1.0-dev.<run-number>`.
-- Monotonic Developer versionCode: `100000 + run_number` (also applied to the APK manifest/variant output).
-- CI publishes a GitHub prerelease with tag `dev-<versionCode>`, `prerelease: true`, `make_latest: false`, and asset name `zapret-tv-developer.apk`.
-- Developer app checks `https://api.github.com/repos/slauka888/zapret-tv/releases?per_page=20`, selects the newest non-draft prerelease whose tag starts `dev-`, and requires GitHub's SHA-256 asset digest before offering the APK.
-- Stable channel remains separate and reads the Stable latest release / its own manifest.
-
-When restoring the channel, port only the necessary pieces into the current diagnostics-hardening branch and add tests. Check the Android versionCode actually installed from PackageManager (debug output overrides matter); do not compare only with the base Gradle `versionCode`. Ensure GitHub Actions has the needed write permission only in the publish job. Verify that the same Developer key is retained; never replace it to get a green build.
-
+- Installed Developer channel remains `com.zapret.tv.debug`; the old persistent Developer signing identity from the previously working channel has been restored for CI. Never replace it.
+- Debug version name is `1.1.0-dev.<GitHub run number>` and manifest versionCode is `100000 + run_number`, so each published build upgrades the previous one.
+- `Prefs` now selects the Developer GitHub Releases list (`/releases?per_page=20`) for debug builds and the Stable latest release for non-debug builds. A previously saved Stable default URL is migrated to the Developer feed on debug builds.
+- `UpdateManager` accepts the GitHub prerelease array, selects the newest non-draft `dev-*` prerelease, requires the `zapret-tv-developer.apk` asset and its GitHub SHA-256 digest, and compares against PackageManager's installed longVersionCode.
+- CI now builds/signs Developer APKs on work/fix branches and PRs, uploads the build artifact, then publishes a GitHub prerelease only for a successful push/workflow_dispatch on `work/diagnostics-hardening`. Stable publishing remains tag-only.
+- Last code commit reviewed: `41fa0affecdca021a72d4c827f8f0da5edd83b70`. Push run #216 and PR run #217 are in progress/queued at the time of this handoff update. Do not tell the user an in-app update exists until the push run completes, the prerelease `dev-<versionCode>` contains `zapret-tv-developer.apk`, and the release API exposes a valid SHA-256 digest.
+- Expected next published Developer build will have version name `1.1.0-dev.<run number>` and versionCode `100000 + run number`; the exact run number must be read from the successful push run, not guessed.
 ## Build and verification
 
 Local/CI baseline:
