@@ -538,9 +538,8 @@ class AppSmokeTest {
         assertEquals(listOf("example.org", "10.0.0.1"), created.domains)
         assertEquals("Мой сервис", AppController.services.tagFor("sub.example.org", ""))
         assertEquals("Мой сервис", AppController.services.tagFor("", "10.0.0.1"))
-        // With the default services all 12 target slots are filled by higher-priority
-        // services; a custom service (priority 65) joins targets once a slot is free.
-        assertFalse(AppController.services.testTargets().contains("example.org"))
+        // Every enabled service reserves a probe, including the newly added custom service.
+        assertTrue(AppController.services.testTargets().contains("example.org"))
         AppController.services.setEnabled("discord", false)
         AppController.services.setEnabled("telegram", false)
         val customTargets = AppController.services.testTargets()
