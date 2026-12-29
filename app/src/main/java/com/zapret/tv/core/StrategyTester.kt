@@ -218,23 +218,37 @@ class StrategyTester(
             val attempts = probeAll(targets, port, timeout, cancelled)
             if (cancelled.get()) return null
 
-            // Keep one privacy-safe record per probe: service + stable target index,
-            // outcome category, HTTP status and byte/latency counters. Never log URLs or hosts.
-            for (attempt in attempts) {
-                val p = attempt.details
+            // Aggregate probes by service and failure category. This preserves the
+            // useful failure signal without writing one event for every target.
+            for (group in groups) {
+                val groupAttempts = attempts.filter { it.target.serviceId == group.serviceId }
+                if (groupAttempts.isEmpty()) continue
+                val failures = groupAttempts.filterNot { it.details.passed }
+                val failureCounts = failures.groupingBy { attempt ->
+                    val p = attempt.details
+                    if (p.httpStatus != null) "http_" + p.httpStatus
+                    else p.failureKind.ifBlank { p.outcome }
+                }.eachCount().entries.sortedBy { it.key }
+                    .joinToString(",") { it.key + ":" + it.value }
+                    .ifBlank { "none" }
+                val schemes = groupAttempts.groupingBy { it.target.url.substringBefore("://") }
+                    .eachCount().entries.sortedBy { it.key }
+                    .joinToString(",") { it.key + ":" + it.value }
+                val failedTargets = failures.take(4).joinToString(",") { it.target.targetIndex.toString() }
+                    .ifBlank { "none" }
+                val avgMs = groupAttempts.map { it.details.latencyMs }.average().toInt()
+                val maxMs = groupAttempts.maxOfOrNull { it.details.latencyMs } ?: 0
                 DiagnosticsLogger.event(
-                    "autotest.probe.result",
+                    "autotest.probe.summary",
                     "strategy=" + strategy.id +
-                        ";service=" + attempt.target.serviceId +
-                        ";target=" + attempt.target.targetIndex +
-                        ";scheme=" + attempt.target.url.substringBefore("://") +
-                        ";outcome=" + p.outcome +
-                        ";http=" + (p.httpStatus ?: 0) +
-                        ";ms=" + p.latencyMs +
-                        ";bytes=" + p.bytesRead +
-                        ";declared=" + p.contentLength +
-                        ";failure=" + p.failureKind.ifBlank { "none" } +
-                        ";exception=" + p.exceptionType.ifBlank { "none" }
+                        ";service=" + group.serviceId +
+                        ";passed=" + groupAttempts.count { it.details.passed } +
+                        ";total=" + groupAttempts.size +
+                        ";failures=" + failureCounts +
+                        ";failedTargetsSample=" + failedTargets +
+                        ";schemes=" + schemes +
+                        ";avgMs=" + avgMs +
+                        ";maxMs=" + maxMs
                 )
             }
 
