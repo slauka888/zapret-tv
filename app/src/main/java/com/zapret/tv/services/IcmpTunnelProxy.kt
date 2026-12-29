@@ -12,8 +12,10 @@ import java.io.FileDescriptor
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.nio.ByteBuffer
-import java.util.concurrent.Executors
+import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 
 /**
@@ -44,9 +46,11 @@ class IcmpTunnelProxy(
     private var running = true
 
     private val dohClient = DoHClient(socksProxyPort = 1080)
-    private val dnsExecutor = Executors.newFixedThreadPool(2) { task ->
-        Thread(task, "zapret-doh").apply { isDaemon = true }
-    }
+    private val dnsExecutor = ThreadPoolExecutor(
+        2, 2, 0L, TimeUnit.MILLISECONDS, ArrayBlockingQueue<Runnable>(32),
+        { task -> Thread(task, "zapret-doh").apply { isDaemon = true } },
+        ThreadPoolExecutor.AbortPolicy()
+    )
     private val quic4Blocked = AtomicLong()
     private val quic6Blocked = AtomicLong()
     private val dnsQueries = AtomicLong()
