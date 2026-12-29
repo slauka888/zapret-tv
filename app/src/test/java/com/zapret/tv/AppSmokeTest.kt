@@ -688,6 +688,7 @@ class AppSmokeTest {
 
         // New installations show the built-in GitHub Releases channel.
         assertTrue(allTexts(root).any { it.contains("GitHub Releases") })
+        assertTrue(allTexts(root).contains("Проверить и обновить"))
 
         // Validation rejects non-http URLs without losing the default channel.
         clickText(root, "Источник обновлений APK")
