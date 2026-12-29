@@ -58,7 +58,7 @@ object DiagnosticReport {
         val sourceEvents = DiagnosticStore.recentEvents(context, 48)
         val compactEvents = JSONArray()
         for (index in sourceEvents.length() - 1 downTo 0) {
-            if (compactEvents.length() >= 8) break
+            if (compactEvents.length() >= 6) break
             val event = sourceEvents.optJSONObject(index) ?: continue
             val name = event.optString("event")
             if (!name.startsWith("probe_") &&
@@ -69,9 +69,12 @@ object DiagnosticReport {
             ) continue
             compactEvents.put(JSONObject().apply {
                 put("e", name.take(24))
-                listOf("strategyId", "phase", "status", "code", "exception", "passed", "total", "count")
+                listOf("strategyId", "phase", "code", "exception", "passed", "total", "count", "durationMs")
                     .forEach { key ->
-                        if (event.has(key)) put(key.take(12), event.opt(key))
+                        if (event.has(key)) {
+                            val value = event.opt(key)
+                            put(key.take(12), if (value is String) value.take(20) else value)
+                        }
                     }
             })
         }
