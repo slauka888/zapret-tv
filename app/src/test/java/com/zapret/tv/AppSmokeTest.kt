@@ -321,7 +321,7 @@ class AppSmokeTest {
         idle()
         var texts = allTexts(container.getChildAt(0))
         assertTrue(texts.any { it.contains(BuildConfig.VERSION_NAME) })
-        assertTrue(texts.any { it == "не задан" })
+        assertTrue(texts.any { it.contains("releases?per_page=20") })
 
         activity.navigate(ScreenId.SETTINGS)
         idle()
@@ -618,7 +618,8 @@ class AppSmokeTest {
         idle()
         val root = container.getChildAt(0)
 
-        // Validation rejects non-http URLs.
+        // Validation rejects non-http URLs without changing the channel default.
+        val defaultManifestUrl = AppController.prefs.apkManifestUrl
         clickText(root, "URL манифеста APK")
         idle(400)
         var dialog = ShadowDialog.getLatestDialog()
@@ -628,7 +629,7 @@ class AppSmokeTest {
         clickText(decor, "Сохранить")
         idle(250)
         assertTrue(isDialogActive())
-        assertEquals("", AppController.prefs.apkManifestUrl)
+        assertEquals(defaultManifestUrl, AppController.prefs.apkManifestUrl)
         assertTrue(allTexts(decor).any { it.contains("http://") })
 
         edit.setText("https://example.com/update.json")
