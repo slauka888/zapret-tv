@@ -2,6 +2,7 @@ package com.zapret.tv
 
 import android.app.Activity
 import android.app.Dialog
+import android.content.ComponentName
 import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
@@ -88,6 +89,16 @@ class AppSmokeTest {
             cur = cur.parent as? View
         }
         return null
+    }
+
+    @Test
+    fun vpnServiceUsesTheControllerProcess() {
+        val app = RuntimeEnvironment.getApplication()
+        val info = app.packageManager.getServiceInfo(
+            ComponentName(app, ZapretVpnService::class.java),
+            0
+        )
+        assertEquals("VPN controller state must be shared with MainActivity", app.packageName, info.processName)
     }
 
     @Test
