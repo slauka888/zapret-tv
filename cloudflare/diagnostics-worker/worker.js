@@ -112,10 +112,10 @@ function cleanValue(value, key = "", depth = 0) {
 
 
 function fromBase64(value) {
-  if (typeof value !== "string" || !/^[A-Za-z0-9+/]*={0,2}$/.test(value)) {
-    throw new Error("invalid base64");
-  }
-  const raw = atob(value.replace(/\s/g, ""));
+  if (typeof value !== "string") throw new Error("invalid base64");
+  const compact = value.replace(/\s/g, "");
+  if (!/^[A-Za-z0-9+/]*={0,2}$/.test(compact)) throw new Error("invalid base64");
+  const raw = atob(compact);
   return Uint8Array.from(raw, char => char.charCodeAt(0));
 }
 

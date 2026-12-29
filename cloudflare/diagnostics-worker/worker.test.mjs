@@ -39,7 +39,8 @@ async function makePairingConfig(code, expiresAt = Math.floor(Date.now() / 1000)
   };
 }
 function pairingFileResponse(config) {
-  const content = Buffer.from(JSON.stringify(config), "utf8").toString("base64");
+  const packed = Buffer.from(JSON.stringify(config), "utf8").toString("base64");
+  const content = packed.match(/.{1,60}/g).join("\n");
   return new Response(JSON.stringify({
     sha: "pairing-config-blob-sha",
     encoding: "base64",
