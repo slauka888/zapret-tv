@@ -41,33 +41,47 @@ jobs:
       - name: Lint
         run: ./gradlew :app:lintRelease --console=plain
 
-      - name: Build signed release APK
-        run: ./gradlew :app:assembleRelease --console=plain
+      - name: Build APK
+        shell: bash
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == "pull_request" ]]; then
+            ./gradlew :app:assembleDebug --console=plain
+          else
+            if [[ "$GITHUB_REF" == refs/tags/v* && ! -f signing/keystore.properties ]]; then
+              echo "::error::A signing/keystore.properties file is required for tagged releases."
+              exit 1
+            fi
+            ./gradlew :app:assembleRelease --console=plain
+          fi
 
       - name: Read version
         id: ver
         run: |
-          code=$(grep -oP 'versionCode\s+\K\d+' app/build.gradle)
-          name=$(grep -oP 'versionName\s+"\K[^"]+' app/build.gradle)
+          code=$(grep -oP 'versionCode\\s+\\K\\d+' app/build.gradle)
+          name=$(grep -oP 'versionName\\s+"\\K[^"]+' app/build.gradle)
           echo "code=$code" >> "$GITHUB_OUTPUT"
           echo "name=$name" >> "$GITHUB_OUTPUT"
 
       - name: Prepare dist
+        shell: bash
         run: |
           mkdir -p dist
-          apk="dist/zapret-tv-${{ steps.ver.outputs.name }}.apk"
-          cp app/build/outputs/apk/release/app-release.apk "$apk"
-          python3 tools/make_manifest.py --apk "$apk" \
-            --url "https://github.com/${{ github.repository }}/releases/download/v${{ steps.ver.outputs.name }}/zapret-tv-${{ steps.ver.outputs.name }}.apk" \
-            --out dist/update.json
+          if [[ "$GITHUB_EVENT_NAME" == "pull_request" ]]; then
+            apk="dist/zapret-tv-${{ steps.ver.outputs.name }}-debug.apk"
+            cp app/build/outputs/apk/debug/app-debug.apk "$apk"
+          else
+            apk="dist/zapret-tv-${{ steps.ver.outputs.name }}.apk"
+            cp app/build/outputs/apk/release/app-release.apk "$apk"
+            python3 tools/make_manifest.py --apk "$apk" \
+              --url "https://github.com/${{ github.repository }}/releases/download/v${{ steps.ver.outputs.name }}/zapret-tv-${{ steps.ver.outputs.name }}.apk" \
+              --out dist/update.json
+          fi
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: zapret-tv-${{ steps.ver.outputs.name }}
-          path: |
-            dist/*.apk
-            dist/update.json
+          name: zapret-tv-${{ steps.ver.outputs.name }}${{ github.event_name == 'pull_request' && '-debug' || '' }}
+          path: dist/*
 
       - name: Attach APK to GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
