@@ -237,7 +237,7 @@ class SettingsScreen(activity: MainActivity) : BaseScreen(activity) {
 
         apkUrlRow = rowCard(
             "Манифест обновления APK (URL)", "",
-            "JSON: {\"versionCode\":2,\"versionName\":\"1.1.0\",\"apkUrl\":\"https://…/zapret-tv.apk\",\"notes\":\"…\"} или ссылка GitHub API …/releases/latest. Пусто — самообновление APK выключено.",
+            "По умолчанию используется GitHub Releases проекта Zapret TV. Можно задать собственный JSON или GitHub Releases API URL. Очистите поле, чтобы отключить самообновление APK.",
             11f
         ) { editUrl("URL манифеста APK", apkUrlRow, "", isApkManifest = true) }
         apkUrlValue = valueViewOf(apkUrlRow)
@@ -561,7 +561,7 @@ class SettingsScreen(activity: MainActivity) : BaseScreen(activity) {
         val msg = if (defaultHint.isNotBlank()) {
             "Оставьте пустым, чтобы использовать значение по умолчанию:\n$defaultHint"
         } else {
-            if (isApkManifest) "JSON {versionCode, versionName, apkUrl, notes} или ссылка GitHub API /releases/latest. Пусто — самообновление APK выключено."
+            if (isApkManifest) "По умолчанию используется GitHub Releases проекта Zapret TV. Для своего источника укажите HTTPS URL JSON или GitHub Releases API. Очистите поле, чтобы отключить самообновление."
             else "Введите URL."
         }
         showInputDialog(
@@ -570,9 +570,13 @@ class SettingsScreen(activity: MainActivity) : BaseScreen(activity) {
             hint = defaultHint.ifBlank { "https://…" },
             inputTypeFlags = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI,
             validate = { value ->
-                if (value.isNotEmpty() && !value.startsWith("http://", true) && !value.startsWith("https://", true)) {
-                    "Ссылка должна начинаться с http:// или https://"
-                } else null
+                when {
+                    value.isNotEmpty() && isApkManifest && !value.startsWith("https://", true) ->
+                        "Для обновлений APK нужна HTTPS-ссылка"
+                    value.isNotEmpty() && !value.startsWith("http://", true) && !value.startsWith("https://", true) ->
+                        "Ссылка должна начинаться с http:// или https://"
+                    else -> null
+                }
             }
         ) { value ->
             when {
@@ -581,7 +585,14 @@ class SettingsScreen(activity: MainActivity) : BaseScreen(activity) {
                 title.startsWith("База целей") -> p.sitesBaseUrl = value
                 else -> p.apkManifestUrl = value
             }
-            AppController.toast("Сохранено. Новые источники применятся при следующей проверке обновлений")
+            AppController.toast(
+                if (isApkManifest) {
+                    if (value.isBlank()) "Самообновление APK выключено"
+                    else "Источник обновлений APK сохранён"
+                } else {
+                    "Сохранено. Новые источники применятся при следующей проверке обновлений"
+                }
+            )
             refresh()
             row.post { row.requestFocus() }
         }
@@ -617,7 +628,12 @@ class SettingsScreen(activity: MainActivity) : BaseScreen(activity) {
         urlValue(listsUrlValue, p.listsBaseUrl, "по умолчанию")
         urlValue(strategiesUrlValue, p.strategiesUrl, "по умолчанию")
         urlValue(sitesUrlValue, p.sitesBaseUrl, "по умолчанию")
-        urlValue(apkUrlValue, p.apkManifestUrl, "не задан")
+        apkUrlValue.text = when {
+            p.apkManifestUrl.isBlank() -> "выключено"
+            p.usesDefaultApkManifestUrl -> "GitHub Releases • по умолчанию"
+            else -> "изменено"
+        }
+        apkUrlValue.setTextColor(if (p.apkManifestUrl.isBlank()) Pal.MUTED else Pal.ACCENT)
 
         batteryValue.text = if (p.batteryPromptShown) "Запрос отправлен" else "Не настроено"
         batteryValue.setTextColor(if (p.batteryPromptShown) Pal.ACCENT else Pal.MUTED)
