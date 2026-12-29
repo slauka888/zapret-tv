@@ -787,7 +787,45 @@ object AppController {
 
     fun isApkDownloadActive(): Boolean = apkDownloadActive || updates.downloading
 
-    fun downloadApkUpdate() {
+    /**
+     * One-button flow for the TV UI: check the latest release, download and verify
+     * the APK, then hand off to Android's package installer.
+     */
+    fun checkAndInstallApkUpdate(onReadyToInstall: (() -> Unit)? = null) {
+        if (isApkDownloadActive() || updateChecking) {
+            toast("Проверка или загрузка обновления уже выполняется")
+            return
+        }
+        val readyFile = updates.apkFile
+        if (readyFile.exists() && readyFile.length() > 100 * 1024 && prefs.apkReadyVersion.isNotBlank()) {
+            onReadyToInstall?.invoke()
+            return
+        }
+        updateChecking = true
+        notifyNow()
+        val thread = Thread({
+            val info = try {
+                updates.checkApkManifest()
+            } catch (t: Throwable) {
+                null
+            }
+            mainHandler.post {
+                updateChecking = false
+                if (info == null) {
+                    toast(updates.apkMessage.ifBlank { "Не удалось проверить обновление APK" })
+                    notifyNow()
+                } else {
+                    val version = info.versionName.ifBlank { info.versionCode.toString() }
+                    toast("Найдена версия $version. Загружаю и проверяю APK…")
+                    downloadApkUpdate(onReadyToInstall)
+                }
+            }
+        }, "zapret-apk-update-check")
+        thread.isDaemon = true
+        thread.start()
+    }
+
+    fun downloadApkUpdate(onReadyToInstall: (() -> Unit)? = null) {
         val info = updates.apkInfo
         if (info == null) {
             toast("Сначала проверьте обновления: новая версия не найдена")
@@ -802,8 +840,14 @@ object AppController {
             val ok = updates.downloadApk(info) { downloadCancel.get() }
             mainHandler.post {
                 apkDownloadActive = false
-                if (ok) toast("APK загружен — нажмите «Установить»")
-                else if (updates.downloadError != null) toast("Ошибка загрузки: ${updates.downloadError}")
+                if (ok) {
+                    toast(if (onReadyToInstall != null) "APK проверен. Открываю установщик…" else "APK загружен — нажмите «Установить»")
+                    try { onReadyToInstall?.invoke() } catch (t: Throwable) {
+                        toast("APK загружен, но установщик не удалось открыть: ${t.message}")
+                    }
+                } else if (updates.downloadError != null) {
+                    toast("Ошибка загрузки: ${updates.downloadError}")
+                }
                 notifyNow()
             }
         }, "zapret-apk-download")
