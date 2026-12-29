@@ -23,28 +23,26 @@ Known test device: HARTENS HTY-55UHD06B-S2, Android 9, 32-bit ARM (`armeabi-v7a`
 ## Current repository state (reviewed 2026-12-29)
 
 - Active work branch: `work/diagnostics-hardening`.
-- Current branch head: `d9f17ba72034022243d101286383138baace4d27`.
+- Latest source head before this handoff update: `688a423efebb775df393206f854429e86d2f754e`.
 - Draft PR #3: https://github.com/slauka888/zapret-tv/pull/3 — open, Draft, unmerged.
 - Stable `master` last confirmed SHA: `78d3e979e561085179e79c2b4717086809ef6722`; Stable was not changed.
-- Latest push CI run #248 (run ID 52597020739) and PR CI run #249 (run ID 52597031100) both passed on the current head. Worker tests, Robolectric unit tests, lint and Developer APK build passed.
-- Developer prerelease: https://github.com/slauka888/zapret-tv/releases/tag/dev-100248
-- Developer package: `com.zapret.tv.debug`; version `1.1.0-dev.248`; versionCode `100248`.
-- APK asset: `zapret-tv-developer.apk`, 2,485,672 bytes, SHA-256 `d208dfefdf9f1c689d7e7e329379f3427040de6011006e761bd93da8438d2bb4`.
-- CI artifact: `zapret-tv-developer-d9f17ba72034022243d101286383138baace4d27`, expires 2027-01-05.
+- Push CI run #256 (run ID 52605036772) failed in Robolectric because MavenArtifactFetcher encountered an external HTTP I/O error while downloading Android test artifacts. The diagnostics Worker test step passed and Kotlin compilation completed.
+- PR CI run #257 (run ID 52605045929) passed Robolectric tests; lint and Developer APK artifact upload were still running at the time of this snapshot. Recheck live Actions state before claiming a build is ready.
+- Latest published Developer prerelease remains [dev-100250](https://github.com/slauka888/zapret-tv/releases/tag/dev-100250), package `com.zapret.tv.debug`, version `1.1.0-dev.250`, versionCode `100250`, APK SHA-256 `94d0d15d95f7d99c6d26a935dc7da2391d3e788d51bacc2d9ae94e47bf88a603`.
 - Stable build/publish jobs were skipped. Do not merge the Draft PR or publish Stable without explicit approval.
 
-## Developer diagnostics upload — implementation deployed, GitHub credential pending
+## Developer diagnostics upload — backend deployed, physical TV test pending
 
-- Developer settings now show one action: **Отправить диагностику**. First use prompts for a one-time 12-digit pairing code; later uses upload directly and show a receipt ID/link or a clear error.
-- Stable build has no diagnostics upload row and a blank upload endpoint; server validates package `com.zapret.tv.debug`.
-- Android creates a P-256 signing key in Android Keystore. Only its public key is registered. Each upload signs timestamp, nonce and SHA-256 of the report.
-- Cloudflare Worker `zapret-tv-diagnostics` is deployed on account subdomain `grizzled-bite.workers.dev`; workers.dev endpoint is enabled, previews disabled. Worker URL compiled into Developer build: `https://zapret-tv-diagnostics.grizzled-bite.workers.dev`.
-- Durable Object SQLite namespace and migration `v1` are deployed. Worker tests cover Developer-only schema validation, server-side sanitization, one-time pairing, replay prevention, upload quotas, global/source pairing attempt limits and streamed request size limits.
-- `RATE_LIMIT_HMAC_SECRET` is configured as a Worker secret. The raw client IP is not stored; only a keyed HMAC fingerprint is used for temporary rate-limit buckets.
-- **Not yet operational for uploads:** `GITHUB_TOKEN`, `PAIRING_CODE` and `PAIRING_CODE_EXPIRES_AT` are not configured. Worker currently rejects pairing / report writes until these are supplied. Do not provide a pairing code to the TV yet.
-- Required user action: create a fine-grained GitHub token restricted to repository `slauka888/zapret-diagnoz`, with Contents: Read and write only, and add it as Worker secret `GITHUB_TOKEN` in Cloudflare Dashboard. Never send the token in chat or embed it in APK. After verifying that secret exists, provision a short-lived one-time pairing code and expiry.
-- Worker source and setup guide: `cloudflare/diagnostics-worker/`; operational/privacy details: `docs/DIAGNOSTICS.md`.
-- Reports are explicitly user initiated, max 64 KiB, sanitized in app and Worker, rate limited to five per device per hour. GitHub token is held only as a Cloudflare Worker secret.
+- Developer settings expose one action: **Отправить диагностику**. The first use asks for a one-time 12-digit code; later uploads use the registered Android Keystore P-256 key and show a receipt ID/link or a clear error.
+- Stable has no diagnostics row and its upload endpoint is blank; both app and Worker validate `com.zapret.tv.debug`.
+- Android keeps the private signing key in Android Keystore. Uploads sign timestamp, nonce and SHA-256 of the report. The report is sanitized in the app and again at the Worker.
+- Cloudflare Worker `zapret-tv-diagnostics` is deployed at `https://zapret-tv-diagnostics.grizzled-bite.workers.dev`, version 5 (version ID `5570451a-a1cd-46fa-870b-e7a53ea5e5f0`). Its Durable Object namespace `417dc63e807e433191a8a5086f46aa58` remains bound.
+- Cloudflare confirms Worker secrets `GITHUB_TOKEN` and `RATE_LIMIT_HMAC_SECRET` are present as `secret_text`; no plain-text GitHub token variable remains.
+- The private repository `slauka888/zapret-diagnoz` contains `.control/active-pairing.json` with only a salted PBKDF2-HMAC-SHA256 digest, salt, iteration count and expiry. The 12-digit code itself is not committed. Worker reads this file with the repository-scoped GitHub token and atomically consumes the digest in Durable Object storage.
+- Worker tests cover Developer-only schema validation, server-side sanitization, hashed one-time pairing, expiry, replay prevention, upload quotas, global/source pairing attempt limits and streamed request size limits. Node Worker tests passed in the latest push/PR runs.
+- Pairing file was created on the private repo main branch. The code is short-lived; recheck expiry before handing it to the TV. Do not log or commit the raw code.
+- Reports are user-initiated only, limited to 64 KiB and five uploads per device per hour. No automatic telemetry.
+- The remaining milestone is a real TV pairing + upload followed by verification that a JSON report appears under `reports/YYYY/MM/DD/` in the private repository.
 
 ## Build and verification
 
