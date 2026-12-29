@@ -85,3 +85,22 @@ The ChatGPT GitHub connection does not provide runtime credentials to an install
 - Do not merge the Draft PR or publish Stable as part of this work.
 
 **Status:** Accepted for Developer channel.
+
+
+## 2026-12-29 — Pairing code is provisioned through a private hashed control file
+
+**Decision**
+- Do not require additional Cloudflare secret writes after initial Worker setup.
+- Store only a per-code random salt, PBKDF2-HMAC-SHA256 digest, iteration count and expiry in .control/active-pairing.json inside the private diagnostics repository.
+- The raw 12-digit one-time code is generated locally and shown once; it is never committed.
+- The Worker reads the control file using the repository-scoped GitHub token, rate-limits before reading it, verifies the code, and atomically consumes the digest in Durable Object storage.
+
+**Reason**
+The Cloudflare control-plane integration can verify existing secret bindings but may block secret-write operations. A private hashed control file avoids exposing the code in Git while using the already-configured repository-scoped GitHub credential.
+
+**Consequences**
+- The token must have Contents: Read and write for only slauka888/zapret-diagnoz.
+- A new pairing config replaces .control/active-pairing.json; consumed digests remain blocked by Durable Object storage.
+- The app protocol and Android Keystore keys are unchanged; no APK update is required for this backend-only change.
+
+**Status:** Accepted for Developer diagnostics.

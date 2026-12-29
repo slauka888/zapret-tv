@@ -110,6 +110,39 @@ function cleanValue(value, key = "", depth = 0) {
   return undefined;
 }
 
+
+function fromBase64(value) {
+  if (typeof value !== "string" || !/^[A-Za-z0-9+/]*={0,2}$/.test(value)) {
+    throw new Error("invalid base64");
+  }
+  const raw = atob(value.replace(/\s/g, ""));
+  return Uint8Array.from(raw, char => char.charCodeAt(0));
+}
+
+const PAIRING_MIN_ITERATIONS = 50000;
+const PAIRING_MAX_ITERATIONS = 300000;
+
+export async function derivePairingCodeHash(code, saltText, iterations) {
+  if (!/^[0-9]{12}$/.test(code)) throw new Error("invalid pairing code");
+  if (!Number.isInteger(iterations) ||
+      iterations < PAIRING_MIN_ITERATIONS ||
+      iterations > PAIRING_MAX_ITERATIONS) {
+    throw new Error("invalid pairing iterations");
+  }
+  const salt = fromBase64Url(saltText);
+  if (salt.length < 16 || salt.length > 32) throw new Error("invalid pairing salt");
+  const material = await crypto.subtle.importKey(
+    "raw", new TextEncoder().encode(code), "PBKDF2", false, ["deriveBits"]
+  );
+  const digest = await crypto.subtle.deriveBits({
+    name: "PBKDF2",
+    hash: "SHA-256",
+    salt,
+    iterations
+  }, material, 256);
+  return hex(new Uint8Array(digest));
+}
+
 export function isValidDiagnosticReport(report) {
   return !!report &&
     typeof report === "object" &&
@@ -146,6 +179,48 @@ export class DiagnosticsRegistry {
     return jsonResponse({ ok: false, error: "not_found" }, 404);
   }
 
+  async loadPairingConfig() {
+    if (!this.env.GITHUB_TOKEN) return null;
+    let response;
+    try {
+      response = await fetch(
+        "https://api.github.com/repos/slauka888/zapret-diagnoz/contents/.control/active-pairing.json?ref=main",
+        {
+          method: "GET",
+          headers: {
+            "authorization": "Bearer " + this.env.GITHUB_TOKEN,
+            "accept": "application/vnd.github+json",
+            "user-agent": "Zapret-TV-Diagnostics-Worker",
+            "x-github-api-version": "2022-11-28",
+            "cache-control": "no-cache"
+          }
+        }
+      );
+    } catch (_) {
+      return null;
+    }
+    if (!response.ok) return null;
+    try {
+      const file = await response.json();
+      if (!file || file.encoding !== "base64" || typeof file.content !== "string") return null;
+      const config = JSON.parse(new TextDecoder().decode(fromBase64(file.content)));
+      if (config.schema !== "zapret-diagnostics-pairing/v1" ||
+          !/^[a-f0-9]{64}$/.test(config.hash || "") ||
+          typeof config.salt !== "string" ||
+          !Number.isInteger(config.expiresAt) ||
+          !Number.isInteger(config.iterations) ||
+          config.iterations < PAIRING_MIN_ITERATIONS ||
+          config.iterations > PAIRING_MAX_ITERATIONS) {
+        return null;
+      }
+      const salt = fromBase64Url(config.salt);
+      if (salt.length < 16 || salt.length > 32) return null;
+      return config;
+    } catch (_) {
+      return null;
+    }
+  }
+
   async pair(request) {
     const ipHash = request.headers.get("X-Client-IP-Hash") || "unknown";
     const declaredLength = Number(request.headers.get("content-length") || "0");
@@ -180,48 +255,82 @@ export class DiagnosticsRegistry {
       return jsonResponse({ ok: false, error: "invalid_device_key" }, 400);
     }
     const deviceId = await sha256Hex(publicKeyBytes);
-    const codeHash = await sha256Hex(code);
+    const deviceKey = "device:" + deviceId;
+    const attemptKey = "pair-attempts:" + ipHash;
     const now = Date.now();
-    const pairingExpiresAt = Number(this.env.PAIRING_CODE_EXPIRES_AT || "0") * 1000;
 
-    const outcome = await this.ctx.storage.transaction(async () => {
-      const deviceKey = "device:" + deviceId;
+    // Apply rate limits before making an authenticated GitHub read.
+    const attemptGate = await this.ctx.storage.transaction(async () => {
       const existing = await this.ctx.storage.get(deviceKey);
       if (existing) {
-        if (existing.publicKey === publicKeyText) return { status: 200, body: { ok: true, deviceId } };
-        return { status: 409, body: { ok: false, error: "device_conflict" } };
+        if (existing.publicKey === publicKeyText) {
+          return { ok: true, alreadyPaired: true, body: { ok: true, deviceId } };
+        }
+        return { ok: false, status: 409, body: { ok: false, error: "device_conflict" } };
       }
 
       const globalAttemptKey = "pair-attempts:global";
-      const globalAttempts = (await this.ctx.storage.get(globalAttemptKey) || []).filter(at => now - at < PAIR_WINDOW_MS);
+      const globalAttempts = (await this.ctx.storage.get(globalAttemptKey) || [])
+        .filter(at => now - at < PAIR_WINDOW_MS);
       if (globalAttempts.length >= 20) {
-        return { status: 429, body: { ok: false, error: "pairing_rate_limited" } };
+        return { ok: false, status: 429, body: { ok: false, error: "pairing_rate_limited" } };
       }
       globalAttempts.push(now);
       await this.ctx.storage.put(globalAttemptKey, globalAttempts);
 
-      const attemptKey = "pair-attempts:" + ipHash;
-      const attempts = (await this.ctx.storage.get(attemptKey) || []).filter(at => now - at < PAIR_WINDOW_MS);
+      const attempts = (await this.ctx.storage.get(attemptKey) || [])
+        .filter(at => now - at < PAIR_WINDOW_MS);
       if (attempts.length >= MAX_PAIR_ATTEMPTS) {
-        return { status: 429, body: { ok: false, error: "pairing_rate_limited" } };
+        return { ok: false, status: 429, body: { ok: false, error: "pairing_rate_limited" } };
       }
       attempts.push(now);
       await this.ctx.storage.put(attemptKey, attempts);
+      return { ok: true, alreadyPaired: false };
+    });
+    if (attemptGate.alreadyPaired) return jsonResponse(attemptGate.body, 200);
+    if (!attemptGate.ok) return jsonResponse(attemptGate.body, attemptGate.status);
 
-      if (!this.env.PAIRING_CODE || !Number.isFinite(pairingExpiresAt) || now > pairingExpiresAt) {
-        return { status: 410, body: { ok: false, error: "pairing_code_invalid" } };
+    if (!this.env.GITHUB_TOKEN || !this.env.RATE_LIMIT_HMAC_SECRET) {
+      return jsonResponse({ ok: false, error: "pairing_not_configured" }, 503);
+    }
+    const config = await this.loadPairingConfig();
+    if (!config) {
+      return jsonResponse({ ok: false, error: "pairing_not_configured" }, 503);
+    }
+    const nowSeconds = Math.floor(now / 1000);
+    if (nowSeconds > config.expiresAt) {
+      return jsonResponse({ ok: false, error: "pairing_code_invalid" }, 410);
+    }
+
+    let submittedHash;
+    try {
+      submittedHash = await derivePairingCodeHash(code, config.salt, config.iterations);
+    } catch (_) {
+      return jsonResponse({ ok: false, error: "pairing_not_configured" }, 503);
+    }
+    if (!constantTimeEqual(submittedHash, config.hash)) {
+      return jsonResponse({ ok: false, error: "pairing_code_invalid" }, 401);
+    }
+
+    const outcome = await this.ctx.storage.transaction(async () => {
+      const existing = await this.ctx.storage.get(deviceKey);
+      if (existing) {
+        if (existing.publicKey === publicKeyText) {
+          return { status: 200, body: { ok: true, deviceId } };
+        }
+        return { status: 409, body: { ok: false, error: "device_conflict" } };
       }
-      if (!constantTimeEqual(code, this.env.PAIRING_CODE)) {
-        return { status: 401, body: { ok: false, error: "pairing_code_invalid" } };
-      }
-      if (await this.ctx.storage.get("pairing-used:" + codeHash)) {
+      if (await this.ctx.storage.get("pairing-used:" + config.hash)) {
         return { status: 409, body: { ok: false, error: "pairing_code_used" } };
       }
+      if (Math.floor(Date.now() / 1000) > config.expiresAt) {
+        return { status: 410, body: { ok: false, error: "pairing_code_invalid" } };
+      }
 
-      await this.ctx.storage.put("pairing-used:" + codeHash, { usedAt: now, deviceId });
+      await this.ctx.storage.put("pairing-used:" + config.hash, { usedAt: Date.now(), deviceId });
       await this.ctx.storage.put(deviceKey, {
         publicKey: publicKeyText,
-        pairedAt: now,
+        pairedAt: Date.now(),
         uploadWindowStart: 0,
         uploadCount: 0,
         nonces: []

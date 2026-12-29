@@ -12,23 +12,32 @@ Worker secrets. Never put either value in the APK or in Git:
 - GITHUB_TOKEN: a fine-grained GitHub token with access to only
   slauka888/zapret-diagnoz, repository permission Contents: Read and write,
   and an expiration date. This is not the ChatGPT GitHub connection token.
-- PAIRING_CODE: one randomly generated 12-digit, single-use pairing code.
 - RATE_LIMIT_HMAC_SECRET: independent random secret (at least 32 random bytes) used to HMAC the source IP for temporary rate-limit buckets. Raw IP addresses are never stored.
-- PAIRING_CODE_EXPIRES_AT: Unix timestamp (seconds) after which the pairing
-  code is rejected. Set it to a short window, such as 30–60 minutes.
+
+A one-time pairing challenge is stored as a salted PBKDF2-HMAC-SHA256 hash in the
+private diagnostics repository at .control/active-pairing.json. The numeric code
+itself is never committed. The Worker reads this small file through its
+repository-scoped GitHub token, validates a 12-digit code, and atomically
+consumes it in Durable Object storage.
 
 Example commands from this directory after wrangler login:
 
     npx wrangler deploy
     npx wrangler secret put GITHUB_TOKEN
-    npx wrangler secret put PAIRING_CODE
     npx wrangler secret put RATE_LIMIT_HMAC_SECRET
-    npx wrangler secret put PAIRING_CODE_EXPIRES_AT
 
-Set the pairing-code secret and expiry before making the code available to the
-TV. The code is consumed atomically on first successful pairing. Failed attempts
-are limited to five per source IP and 20 attempts globally per 15 minutes. IP values are stored only as an HMAC fingerprint keyed by a Worker secret. Additional devices require a
-new code; rotate PAIRING_CODE and update the expiry. Used codes cannot be reused.
+Generate a pairing file and one-time code with:
+
+    python3 create_pairing_config.py --output active-pairing.json --ttl-minutes 60
+
+Commit only the generated JSON file to slauka888/zapret-diagnoz at
+.control/active-pairing.json on branch main. Give the 12-digit code to the TV
+owner over a separate private channel; never commit, log, or include the code
+in the file. The code is consumed atomically on first successful pairing.
+Failed attempts are limited to five per source IP and 20 attempts globally per
+15 minutes. IP values are stored only as an HMAC fingerprint keyed by a Worker
+secret. Additional devices require a new pairing file and a new code; used
+codes cannot be reused.
 
 ## Protocol
 
