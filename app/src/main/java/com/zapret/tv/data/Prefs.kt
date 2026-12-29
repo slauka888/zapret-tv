@@ -2,9 +2,17 @@ package com.zapret.tv.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.zapret.tv.BuildConfig
 
 class Prefs(context: Context) {
-    private val sp: SharedPreferences = context.getSharedPreferences("zapret_tv", Context.MODE_PRIVATE)
+    companion object {
+        const val DEFAULT_APK_MANIFEST_URL =
+            "https://api.github.com/repos/slauka888/zapret-tv/releases/latest"
+        const val DEFAULT_DEVELOPER_APK_MANIFEST_URL =
+            "https://api.github.com/repos/slauka888/zapret-tv/releases?per_page=20"
+    }
+
+    private val sp    private val sp: SharedPreferences = context.getSharedPreferences("zapret_tv", Context.MODE_PRIVATE)
 
     var selectedStrategy: String
         get() = sp.getString("strategy", "flowseal") ?: "flowseal"
@@ -59,9 +67,35 @@ class Prefs(context: Context) {
         get() = sp.getString("sites_base_url", "") ?: ""
         set(value) = sp.edit().putString("sites_base_url", value.trim()).apply()
 
+    /**
+     * True when the effective source is the channel-specific built-in default.
+     * Migrate a previously saved Stable URL to Developer for debug builds.
+     */
+    val usesDefaultApkManifestUrl: Boolean
+        get() {
+            if (!sp.contains("apk_manifest_url")) return true
+            val saved = sp.getString("apk_manifest_url", "")?.trim()?.trimEnd('/') ?: ""
+            return BuildConfig.DEBUG && saved == DEFAULT_APK_MANIFEST_URL
+        }
+
     var apkManifestUrl: String
-        get() = sp.getString("apk_manifest_url", "") ?: ""
+        get() {
+            if (!sp.contains("apk_manifest_url")) {
+                return if (BuildConfig.DEBUG) DEFAULT_DEVELOPER_APK_MANIFEST_URL else DEFAULT_APK_MANIFEST_URL
+            }
+            val saved = sp.getString("apk_manifest_url", "") ?: ""
+            // Old Developer installs may have a persisted Stable Releases URL.
+            if (BuildConfig.DEBUG && saved.trim().trimEnd('/') == DEFAULT_APK_MANIFEST_URL) {
+                return DEFAULT_DEVELOPER_APK_MANIFEST_URL
+            }
+            return saved
+        }
         set(value) = sp.edit().putString("apk_manifest_url", value.trim()).apply()
+
+    /** Remove a custom override and restore the correct Stable/Developer channel URL. */
+    fun resetApkManifestUrlToDefault() {
+        sp.edit().remove("apk_manifest_url").apply()
+    }
 
     var listsUpdatedAt: Long
         get() = sp.getLong("lists_updated_at", 0L)
