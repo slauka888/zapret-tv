@@ -13,6 +13,7 @@ if (keystorePropsFile.exists()) {
 // It is intentionally separate from the Stable release signing key.
 def developerKeystoreFile = rootProject.file("signing/developer-debug.keystore")
 def developerBuildNumber = (project.findProperty("developerBuildNumber") ?: "1").toString().toInteger()
+def buildCommit = (System.getenv("GITHUB_SHA") ?: "local").take(12)
 
 android {
     namespace "com.zapret.tv"
@@ -22,6 +23,8 @@ android {
 
     defaultConfig {
         applicationId "com.zapret.tv"
+        buildConfigField "String", "BUILD_COMMIT", "\"${buildCommit}\""
+        buildConfigField "int", "DEVELOPER_BUILD_NUMBER", "0"
         minSdk 24
         targetSdk 34
         versionCode 2
@@ -68,6 +71,7 @@ android {
             proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"
         }
         debug {
+            buildConfigField "int", "DEVELOPER_BUILD_NUMBER", "${developerBuildNumber}"
             applicationIdSuffix ".debug"
             versionNameSuffix "-dev.${developerBuildNumber}"
             signingConfig signingConfigs.developer
