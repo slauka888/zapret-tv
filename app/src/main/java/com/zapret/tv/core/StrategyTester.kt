@@ -9,9 +9,15 @@ import com.zapret.tv.data.ServiceTestTargets
 import com.zapret.tv.data.Strategy
 import com.zapret.tv.data.StrategyRepository
 import com.zapret.tv.data.StrategyResult
+import java.io.InterruptedIOException
+import java.net.ConnectException
 import java.net.HttpURLConnection
 import java.net.InetSocketAddress
+import java.net.NoRouteToHostException
 import java.net.Proxy
+import java.net.SocketException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.net.URL
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
@@ -19,6 +25,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLException
 
 data class TestProgress(
     val index: Int,
@@ -36,6 +43,21 @@ data class TestOutcome(
     val cancelled: Boolean,
     val anySuccess: Boolean
 )
+
+/** Classifies network failures without retaining exception messages or host names. */
+internal fun classifyProbeFailure(error: Throwable, phase: String): String {
+    val chain = generateSequence(error) { it.cause }.take(8).toList()
+    return when {
+        chain.any { it is UnknownHostException } -> "dns"
+        chain.any { it is SSLException } -> "tls"
+        chain.any { it is SocketTimeoutException } -> if (phase == "read") "read_timeout" else "connect_timeout"
+        chain.any { it is InterruptedIOException } -> if (phase == "read") "read_timeout" else "connect_timeout"
+        chain.any { it is NoRouteToHostException } -> "no_route"
+        chain.any { it is ConnectException } -> "connection_refused"
+        chain.any { it is SocketException } -> "socket_io"
+        else -> "io_error"
+    }
+}
 
 internal fun isSuccessfulHttpProbe(statusCode: Int, declaredBytes: Long, downloadedBytes: Long): Boolean {
     if (statusCode !in 200..299) return false
@@ -57,8 +79,18 @@ class StrategyTester(
     private val TAG = "ZapretTV-Tester"
     private val sslFactory = SSLContext.getInstance("TLS").apply { init(null, null, null) }.socketFactory
 
-    private data class Target(val serviceId: String, val url: String)
-    private data class ProbeAttempt(val target: Target, val passed: Boolean, val latencyMs: Int)
+    private data class Target(val serviceId: String, val targetIndex: Int, val url: String)
+    private data class ProbeDetails(
+        val passed: Boolean,
+        val latencyMs: Int,
+        val outcome: String,
+        val httpStatus: Int? = null,
+        val bytesRead: Long = 0L,
+        val contentLength: Long = -1L,
+        val failureKind: String = "",
+        val exceptionType: String = ""
+    )
+    private data class ProbeAttempt(val target: Target, val details: ProbeDetails)
 
     fun run(
         cancelled: AtomicBoolean,
@@ -66,7 +98,9 @@ class StrategyTester(
         onResult: (StrategyResult) -> Unit
     ): TestOutcome {
         val groups = services.testTargetGroups()
-        val targets = groups.flatMap { group -> group.targets.map { Target(group.serviceId, it) } }
+        val targets = groups.flatMap { group ->
+            group.targets.mapIndexed { index, url -> Target(group.serviceId, index + 1, url) }
+        }
         val list = strategies.enabledStrategiesList().toList()
         val total = list.size
         Log.d(TAG, "Auto-test started. strategies=" + total + " probes=" + targets.size +
@@ -74,7 +108,10 @@ class StrategyTester(
         val timeout = prefs.testTimeoutMs.coerceIn(800, 8000)
         DiagnosticsLogger.event(
             "autotest.plan",
-            "strategies=" + total + ";targets=" + targets.size + ";services=" + groups.size + ";timeoutMs=" + timeout
+            "strategies=" + total +
+                ";targets=" + targets.size +
+                ";services=" + groups.joinToString(",") { it.serviceId + ":" + it.targets.size } +
+                ";timeoutMs=" + timeout
         )
         var best: StrategyResult? = null
         var bestName: String? = null
@@ -88,11 +125,20 @@ class StrategyTester(
                 break
             }
             Log.d(TAG, "Testing strategy [" + (idx + 1) + "/" + total + "] id=" + strategy.id)
+            DiagnosticsLogger.event(
+                "autotest.strategy.started",
+                "index=" + (idx + 1) + ";total=" + total + ";id=" + strategy.id
+            )
             onProgress(TestProgress(idx + 1, total, strategy.id, strategy.name, "запуск прокси", best))
             val result = try {
                 testOne(strategy, port, groups, targets, timeout, idx, total, cancelled, best, onProgress)
             } catch (t: Throwable) {
                 Log.e(TAG, "Strategy " + strategy.id + " threw exception", t)
+                DiagnosticsLogger.event(
+                    "autotest.strategy.exception",
+                    "id=" + strategy.id + ";kind=" + classifyProbeFailure(t, "connect") +
+                        ";exception=" + t.javaClass.simpleName
+                )
                 emptyResult(strategy.id, groups, targets.size, timeout)
             }
             if (cancelled.get() && result == null) {
@@ -103,8 +149,17 @@ class StrategyTester(
             tested++
             DiagnosticsLogger.event(
                 "autotest.strategy.result",
-                "id=" + r.strategyId + ";passed=" + r.passed + ";total=" + r.total + ";avgMs=" + r.avgMs
+                "id=" + r.strategyId + ";passed=" + r.passed + ";total=" + r.total +
+                    ";avgMs=" + r.avgMs + ";score=" + r.score
             )
+            for ((serviceId, summary) in r.serviceResults) {
+                DiagnosticsLogger.event(
+                    "autotest.service.result",
+                    "strategy=" + r.strategyId + ";service=" + serviceId +
+                        ";passed=" + summary.passed + ";total=" + summary.total +
+                        ";avgMs=" + summary.avgMs + ";score=" + summary.score
+                )
+            }
             strategies.recordResult(r)
             onResult(r)
             Log.d(TAG, "Strategy " + strategy.id + " result: passed=" + r.passed + "/" + r.total +
@@ -142,8 +197,16 @@ class StrategyTester(
         val session = ProxySession(strategies.resolveArgs(strategy, port), tag = strategy.id)
         try {
             Log.d(TAG, "Starting strategy " + strategy.id + " on proxy port " + port)
+            val proxyStartAt = SystemClock.elapsedRealtime()
             session.start()
             val ready = session.awaitReady(port, 2600, cancelled = { cancelled.get() })
+            DiagnosticsLogger.event(
+                "autotest.proxy.ready",
+                "strategy=" + strategy.id + ";ready=" + ready +
+                    ";waitMs=" + (SystemClock.elapsedRealtime() - proxyStartAt) +
+                    ";nativeAlive=" + session.isProxyAlive() +
+                    ";exitCode=" + (session.exitCode ?: -999)
+            )
             if (cancelled.get()) return null
             if (!ready) {
                 Log.d(TAG, "Proxy not ready for strategy " + strategy.id)
@@ -155,11 +218,31 @@ class StrategyTester(
             val attempts = probeAll(targets, port, timeout, cancelled)
             if (cancelled.get()) return null
 
+            // Keep one privacy-safe record per probe: service + stable target index,
+            // outcome category, HTTP status and byte/latency counters. Never log URLs or hosts.
+            for (attempt in attempts) {
+                val p = attempt.details
+                DiagnosticsLogger.event(
+                    "autotest.probe.result",
+                    "strategy=" + strategy.id +
+                        ";service=" + attempt.target.serviceId +
+                        ";target=" + attempt.target.targetIndex +
+                        ";scheme=" + attempt.target.url.substringBefore("://") +
+                        ";outcome=" + p.outcome +
+                        ";http=" + (p.httpStatus ?: 0) +
+                        ";ms=" + p.latencyMs +
+                        ";bytes=" + p.bytesRead +
+                        ";declared=" + p.contentLength +
+                        ";failure=" + p.failureKind.ifBlank { "none" } +
+                        ";exception=" + p.exceptionType.ifBlank { "none" }
+                )
+            }
+
             val serviceResults = LinkedHashMap<String, ServiceProbeSummary>()
             for (group in groups) {
                 val groupAttempts = attempts.filter { it.target.serviceId == group.serviceId }
-                val passed = groupAttempts.count { it.passed }
-                val latencies = groupAttempts.filter { it.passed }.map { it.latencyMs }
+                val passed = groupAttempts.count { it.details.passed }
+                val latencies = groupAttempts.filter { it.details.passed }.map { it.details.latencyMs }
                 val avgMs = if (latencies.isEmpty()) timeout else latencies.average().toInt()
                 val quality = if (group.targets.isEmpty()) 0.0 else passed.toDouble() / group.targets.size
                 serviceResults[group.serviceId] = ServiceProbeSummary(
@@ -171,8 +254,8 @@ class StrategyTester(
                 )
             }
 
-            val passed = attempts.count { it.passed }
-            val successfulLatencies = attempts.filter { it.passed }.map { it.latencyMs }
+            val passed = attempts.count { it.details.passed }
+            val successfulLatencies = attempts.filter { it.details.passed }.map { it.details.latencyMs }
             val avg = if (successfulLatencies.isEmpty()) timeout else successfulLatencies.average().toInt()
             val totalWeight = groups.sumOf { it.priority.coerceAtLeast(1) }.coerceAtLeast(1)
             val weightedQuality = groups.sumOf { group ->
@@ -195,6 +278,11 @@ class StrategyTester(
             return result
         } catch (t: Throwable) {
             Log.e(TAG, "Exception during strategy " + strategy.id, t)
+            DiagnosticsLogger.event(
+                "autotest.strategy.exception",
+                "id=" + strategy.id + ";kind=" + classifyProbeFailure(t, "connect") +
+                    ";exception=" + t.javaClass.simpleName
+            )
             return emptyResult(strategy.id, groups, targets.size, timeout)
         } finally {
             session.stopAndJoin()
@@ -245,10 +333,10 @@ class StrategyTester(
         try {
             val futures = targets.map { target ->
                 target to pool.submit(Callable {
-                    if (cancelled.get()) ProbeAttempt(target, false, timeoutMs)
-                    else {
-                        val outcome = probe(target.url, port, timeoutMs)
-                        ProbeAttempt(target, outcome.first, outcome.second)
+                    if (cancelled.get()) {
+                        ProbeAttempt(target, ProbeDetails(false, timeoutMs, "cancelled", failureKind = "cancelled"))
+                    } else {
+                        ProbeAttempt(target, probe(target.url, port, timeoutMs))
                     }
                 })
             }
@@ -262,14 +350,27 @@ class StrategyTester(
                 val remaining = deadline - SystemClock.elapsedRealtime()
                 if (remaining <= 0L) {
                     future.cancel(true)
-                    results.add(ProbeAttempt(target, false, timeoutMs))
+                    results.add(
+                        ProbeAttempt(target, ProbeDetails(false, timeoutMs, "parallel_deadline", failureKind = "parallel_deadline"))
+                    )
                     continue
                 }
                 try {
                     results.add(future.get(remaining, TimeUnit.MILLISECONDS))
-                } catch (_: Exception) {
+                } catch (e: Exception) {
                     future.cancel(true)
-                    results.add(ProbeAttempt(target, false, timeoutMs))
+                    results.add(
+                        ProbeAttempt(
+                            target,
+                            ProbeDetails(
+                                false,
+                                timeoutMs,
+                                "worker_error",
+                                failureKind = "worker_error",
+                                exceptionType = e.javaClass.simpleName
+                            )
+                        )
+                    )
                 }
             }
             return results
@@ -278,13 +379,14 @@ class StrategyTester(
         }
     }
 
-    private fun probe(target: String, port: Int, timeoutMs: Int): Pair<Boolean, Int> {
+    private fun probe(target: String, port: Int, timeoutMs: Int): ProbeDetails {
         val urlStr = when {
             target.startsWith("http://") || target.startsWith("https://") -> target
             ServiceRepository.looksLikeIp(target) -> "http://" + target + "/"
             else -> "https://" + target + "/"
         }
         val start = SystemClock.elapsedRealtime()
+        var phase = "connect"
         var conn: HttpURLConnection? = null
         try {
             val url = URL(urlStr)
@@ -306,8 +408,14 @@ class StrategyTester(
             val code = conn.responseCode
             if (code !in 200..299) {
                 val ms = (SystemClock.elapsedRealtime() - start).toInt().coerceAtLeast(1)
-                Log.d(TAG, "Probe HTTP " + code + " for " + urlStr + " (not success) latency=" + ms)
-                return false to ms
+                Log.d(TAG, "Probe HTTP status=" + code + " latency=" + ms)
+                return ProbeDetails(
+                    passed = false,
+                    latencyMs = ms,
+                    outcome = "http_error",
+                    httpStatus = code,
+                    failureKind = "http_status"
+                )
             }
 
             val declared = conn.contentLengthLong
@@ -318,6 +426,7 @@ class StrategyTester(
                 else -> 0L
             }
             if (limit > 0L) {
+                phase = "read"
                 conn.inputStream.use { stream ->
                     val buf = ByteArray(8192)
                     while (actual < limit) {
@@ -330,11 +439,28 @@ class StrategyTester(
             val ok = isSuccessfulHttpProbe(code, declared, actual)
             val ms = (SystemClock.elapsedRealtime() - start).toInt().coerceAtLeast(1)
             Log.d(TAG, "Probe HTTP " + code + " ok=" + ok + " bytes=" + actual + " declared=" + declared + " latency=" + ms)
-            return ok to ms
-        } catch (_: Throwable) {
+            return ProbeDetails(
+                passed = ok,
+                latencyMs = ms,
+                outcome = if (ok) "pass" else "body_incomplete",
+                httpStatus = code,
+                bytesRead = actual,
+                contentLength = declared,
+                failureKind = if (ok) "" else "body_incomplete"
+            )
+        } catch (t: Throwable) {
             val ms = (SystemClock.elapsedRealtime() - start).toInt().coerceAtLeast(1)
-            Log.d(TAG, "Probe failed for " + urlStr + " after " + ms + "ms")
-            return false to timeoutMs
+            val kind = classifyProbeFailure(t, phase)
+            val exceptionType = generateSequence(t) { it.cause }.take(8).lastOrNull()?.javaClass?.simpleName
+                ?.take(48).orEmpty().ifBlank { t.javaClass.simpleName.take(48) }
+            Log.d(TAG, "Probe failed: kind=" + kind + " exception=" + exceptionType + " latency=" + ms)
+            return ProbeDetails(
+                passed = false,
+                latencyMs = ms,
+                outcome = "network_error",
+                failureKind = kind,
+                exceptionType = exceptionType
+            )
         } finally {
             try { conn?.disconnect() } catch (_: Exception) {}
         }
