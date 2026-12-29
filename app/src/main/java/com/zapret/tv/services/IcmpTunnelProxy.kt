@@ -72,7 +72,7 @@ class IcmpTunnelProxy(
         val hevFdInt = hs.detachFd()
         val hevThread = Thread({
             val rc = try {
-                NativeEngine.nativeStartTunnelWithQuicBlock(config, hevFdInt, 1) // blockQuic=1
+                NativeEngine.nativeStartTunnel(config, hevFdInt) // QUIC уже блокируется выше, в Kotlin TUN-pump
             } catch (t: Throwable) {
                 Log.e(TAG, "hev tunnel crashed", t)
                 -99
