@@ -41,6 +41,7 @@ class MainActivity : Activity(), AppController.Listener {
     private val stack = ArrayList<ScreenId>()
     private var screen: BaseScreen? = null
     private var continueApkInstallOnResume = false
+    private val updateFlowPrefs by lazy { getSharedPreferences("zapret_update_flow", MODE_PRIVATE) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -77,12 +78,15 @@ class MainActivity : Activity(), AppController.Listener {
         super.onResume()
         enterImmersive()
         screen?.refresh()
-        if (continueApkInstallOnResume) {
-            continueApkInstallOnResume = false
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && packageManager.canRequestPackageInstalls()) {
+        if (continueApkInstallOnResume || updateFlowPrefs.getBoolean("pending_apk_install", false)) {
+            val canInstall = Build.VERSION.SDK_INT < Build.VERSION_CODES.O || packageManager.canRequestPackageInstalls()
+            if (canInstall) {
+                continueApkInstallOnResume = false
+                updateFlowPrefs.edit().remove("pending_apk_install").apply()
                 container.post { installApkUpdate() }
             } else {
-                AppController.toast("Разрешите установку неизвестных приложений для Zapret TV, затем нажмите «Установить обновление»")
+                continueApkInstallOnResume = false
+                AppController.toast("Разрешите установку неизвестных приложений для Zapret TV и вернитесь сюда — APK уже скачан, повторная загрузка не нужна")
             }
         }
     }
@@ -284,6 +288,7 @@ class MainActivity : Activity(), AppController.Listener {
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {
             continueApkInstallOnResume = true
+            updateFlowPrefs.edit().putBoolean("pending_apk_install", true).apply()
             AppController.toast("Один раз разрешите установку неизвестных приложений для Zapret TV")
             try {
                 startActivity(Intent(
@@ -291,10 +296,11 @@ class MainActivity : Activity(), AppController.Listener {
                     Uri.parse("package:$packageName")
                 ))
             } catch (_: Throwable) {
-                continueApkInstallOnResume = false
                 try {
                     startActivity(Intent(Settings.ACTION_SECURITY_SETTINGS))
                 } catch (_: Throwable) {
+                    continueApkInstallOnResume = false
+                    updateFlowPrefs.edit().remove("pending_apk_install").apply()
                 }
             }
             return
