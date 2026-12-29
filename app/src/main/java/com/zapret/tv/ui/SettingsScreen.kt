@@ -65,7 +65,8 @@ class SettingsScreen(activity: MainActivity) : BaseScreen(activity) {
 
     override fun build(): View {
         val root = baseRoot()
-        root.addView(headerRow("Настройки", "Сеть, обслуживание, источники обновлений • v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"))
+        val shownVersionCode = if (BuildConfig.DEBUG) 100000 + BuildConfig.DEVELOPER_BUILD_NUMBER else BuildConfig.VERSION_CODE
+        root.addView(headerRow("Настройки", "Сеть, обслуживание, источники обновлений • v${BuildConfig.VERSION_NAME} ($shownVersionCode)"))
         val (scroll, content) = scrollColumn()
         root.addView(scroll)
 
@@ -250,11 +251,22 @@ class SettingsScreen(activity: MainActivity) : BaseScreen(activity) {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { bottomMargin = activity.dp(10) }
         }
+        val shownVersionCode = if (BuildConfig.DEBUG) 100000 + BuildConfig.DEVELOPER_BUILD_NUMBER else BuildConfig.VERSION_CODE
+        val buildChannel = if (BuildConfig.DEBUG) {
+            "Канал: DEVELOPER • CI #${BuildConfig.DEVELOPER_BUILD_NUMBER}"
+        } else {
+            "Канал: STABLE"
+        }
         about.addView(text(
             activity,
-            "Zapret TV ${BuildConfig.VERSION_NAME} (код ${BuildConfig.VERSION_CODE})",
+            "Zapret TV ${BuildConfig.VERSION_NAME} (код $shownVersionCode)",
             14f, Pal.TEXT, bold = true
         ))
+        about.addView(text(
+            activity,
+            "$buildChannel • commit ${BuildConfig.BUILD_COMMIT}",
+            11f, Pal.ACCENT
+        ).apply { setMargins(0, activity.dp(4), 0, 0) })
         about.addView(text(
             activity,
             "Пакет: com.zapret.tv • без root • VpnService + локальный SOCKS5\n" +
