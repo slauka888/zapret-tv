@@ -121,8 +121,9 @@ jobs:
         id: ver
         shell: bash
         run: |
-          code=$(sed -nE 's/.*versionCode[[:space:]]+([0-9]+).*/\\1/p' app/build.gradle)
-          name=$(sed -nE 's/.*versionName[[:space:]]+"([^"]+)".*/\\1/p' app/build.gradle)
+          code=$(awk '$1 == "versionCode" { print $2; exit }' app/build.gradle)
+          name=$(awk -F'"' '$1 ~ /versionName/ { print $2; exit }' app/build.gradle)
+          test -n "$code" && test -n "$name"
           echo "code=$code" >> "$GITHUB_OUTPUT"
           echo "name=$name" >> "$GITHUB_OUTPUT"
 
