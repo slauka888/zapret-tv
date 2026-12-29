@@ -1,9 +1,12 @@
 package com.zapret.tv.data
 
 import android.content.Context
+import android.os.Build
 import android.util.Log
 import com.zapret.tv.BuildConfig
+import org.json.JSONArray
 import org.json.JSONObject
+import org.json.JSONTokener
 import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
@@ -161,6 +164,18 @@ class UpdateManager(
     private fun normalizeSha256(v: String): String =
         v.trim().removePrefix("sha256:").removePrefix("SHA256:").lowercase()
 
+    /** Read the installed manifest versionCode, including debug output overrides. */
+    private fun installedVersionCode(): Int = try {
+        val packageInfo = context.packageManager.getPackageInfo(context.packageName, 0)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            packageInfo.longVersionCode.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+        } else {
+            packageInfo.versionCode
+        }
+    } catch (_: Exception) {
+        BuildConfig.VERSION_CODE
+    }
+
     private fun sha256Hex(file: File): String =
         MessageDigest.getInstance("SHA-256").digest(file.readBytes())
             .joinToString("") { "%02x".format(it) }
@@ -270,6 +285,63 @@ class UpdateManager(
         return report
     }
 
+    /**
+     * Developer channel: select the newest published prerelease tagged dev-<versionCode>.
+     * GitHub calculates the release-asset SHA-256; only a matching APK asset is accepted.
+     */
+    private fun parseDeveloperReleaseList(releases: JSONArray): ApkInfo? {
+        val candidates = (0 until releases.length()).mapNotNull { index ->
+            releases.optJSONObject(index)
+        }.filter { release ->
+            release.optBoolean("prerelease") &&
+                !release.optBoolean("draft") &&
+                release.optString("tag_name").startsWith("dev-")
+        }.sortedByDescending { release ->
+            release.optString("published_at").ifBlank { release.optString("created_at") }
+        }
+
+        val release = candidates.firstOrNull()
+        if (release == null) {
+            apkMessage = "Пока нет опубликованных Developer-сборок"
+            return null
+        }
+
+        val versionCode = release.optString("tag_name").removePrefix("dev-").toIntOrNull()
+        if (versionCode == null || versionCode <= 0) {
+            apkMessage = "Некорректный номер Developer-сборки"
+            return null
+        }
+
+        val assets = release.optJSONArray("assets") ?: JSONArray()
+        var apkUrl = ""
+        var sha256 = ""
+        for (index in 0 until assets.length()) {
+            val asset = assets.optJSONObject(index) ?: continue
+            if (asset.optString("name") == "zapret-tv-developer.apk") {
+                apkUrl = asset.optString("browser_download_url").trim()
+                sha256 = normalizeSha256(asset.optString("digest"))
+                break
+            }
+        }
+        if (!apkUrl.startsWith("https://", ignoreCase = true)) {
+            apkMessage = "В Developer-релизе нет APK"
+            return null
+        }
+        if (!sha256.matches(Regex("[0-9a-f]{64}"))) {
+            apkMessage = "GitHub ещё не предоставил SHA-256 Developer APK"
+            return null
+        }
+
+        val runNumber = (versionCode - 100000).coerceAtLeast(0)
+        return ApkInfo(
+            versionCode = versionCode,
+            versionName = "1.1.0-dev.$runNumber",
+            url = apkUrl,
+            notes = release.optString("body"),
+            sha256 = sha256
+        )
+    }
+
     /** Fetch and parse the configured APK manifest; sets apkInfo if newer. */
     fun checkApkManifest(): ApkInfo? {
         val url = prefs.apkManifestUrl.trim()
@@ -286,8 +358,13 @@ class UpdateManager(
             return null
         }
         return try {
-            val root = JSONObject(String(bytes, Charsets.UTF_8))
-            val info = if (root.has("apkUrl")) {
+            val payload = String(bytes, Charsets.UTF_8)
+            val parsed = JSONTokener(payload).nextValue()
+            val info = if (parsed is JSONArray) {
+                parseDeveloperReleaseList(parsed)
+            } else {
+                val root = parsed as? JSONObject ?: throw IllegalArgumentException("Неверный формат манифеста")
+                if (root.has("apkUrl")) {
                 ApkInfo(
                     versionCode = root.optInt("versionCode", 0),
                     versionName = root.optString("versionName").trim().ifEmpty { root.optString("version") },
@@ -321,6 +398,12 @@ class UpdateManager(
                     sha256 = normalizeSha256(root.optString("sha256")).ifEmpty { apkSha256 }
                 )
             }
+            }
+            if (info == null) {
+                apkInfo = null
+                if (apkMessage.isBlank()) apkMessage = "В канале нет доступной сборки"
+                return null
+            }
             when {
                 info.url.isBlank() -> {
                     apkInfo = null
@@ -338,7 +421,7 @@ class UpdateManager(
                     null
                 }
                 else -> {
-                    val newer = if (info.versionCode > 0) info.versionCode > BuildConfig.VERSION_CODE
+                    val newer = if (info.versionCode > 0) info.versionCode > installedVersionCode()
                     else isNewerVersion(info.versionName, BuildConfig.VERSION_NAME)
                     if (newer) {
                         apkInfo = info
