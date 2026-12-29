@@ -302,9 +302,12 @@ class ServiceRepository(private val context: Context, private val prefs: Prefs) 
     /** Targets for the strategy test, retaining the service that each target belongs to. */
     @Synchronized
     fun testTargetGroups(): List<ServiceTestTargets> {
+        val maxTotal = 12
         val catalog = all()
         val enabled = catalog.filter { isEnabled(it.id) }.sortedByDescending { it.priority }
-        val selected = enabled.ifEmpty { catalog.filter { it.id == "youtube" } }
+        val selected = enabled.take(maxTotal).ifEmpty {
+            catalog.filter { it.id == "youtube" }.take(1)
+        }
         if (selected.isEmpty()) return listOf(
             ServiceTestTargets("youtube", "YouTube", 100, listOf("youtube.com", "youtu.be", "i.ytimg.com"))
         )
@@ -314,22 +317,37 @@ class ServiceRepository(private val context: Context, private val prefs: Prefs) 
             candidatesFor(service).filter { seen.add(it) }.toMutableList()
         }
         val allocations = selected.associateWith { ArrayList<String>() }
-        val maxTotal = 12
         var total = 0
 
-        // The highest-priority service gets up to six probes; other services get three.
-        for ((index, service) in selected.withIndex()) {
+        // Reserve at least one probe for each enabled service before spending the budget
+        // on the highest-priority services. This prevents Google/Cloudflare/social from
+        // disappearing from the report merely because YouTube has a larger target list.
+        for (service in selected) {
             val pool = pools[service] ?: continue
-            val take = if (index == 0) 6 else 3
-            repeat(take) {
-                if (total < maxTotal && pool.isNotEmpty()) {
-                    allocations[service]?.add(pool.removeAt(0))
-                    total++
-                }
+            if (pool.isNotEmpty()) {
+                allocations[service]?.add(pool.removeAt(0))
+                total++
             }
         }
 
-        // Fill remaining slots round-robin without losing service attribution.
+        // Preserve a stronger YouTube signal, then spend the remaining budget on Discord
+        // and Telegram. Other services retain one probe unless the priority pools run dry.
+        for ((index, service) in selected.withIndex()) {
+            if (total >= maxTotal) break
+            val targetCount = when (index) {
+                0 -> 6
+                1, 2 -> 3
+                else -> 1
+            }
+            val pool = pools[service] ?: continue
+            val assigned = allocations[service] ?: continue
+            while (total < maxTotal && assigned.size < targetCount && pool.isNotEmpty()) {
+                assigned.add(pool.removeAt(0))
+                total++
+            }
+        }
+
+        // Use any remaining slots if a preferred service had too few candidate domains.
         var added = true
         while (added && total < maxTotal) {
             added = false
