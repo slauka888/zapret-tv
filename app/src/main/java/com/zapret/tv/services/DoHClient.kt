@@ -51,7 +51,7 @@ class DoHClient(
             client.newCall(request).execute().use { response ->
                 if (response.isSuccessful) {
                     val bytes = response.body?.bytes()
-                    if (bytes != null) filterDnsResponse(bytes) else null
+                    bytes
                 } else {
                     null
                 }
@@ -62,8 +62,9 @@ class DoHClient(
     }
 
     /**
-     * Фильтрует AAAA (type 28) и HTTPS/SVCB (type 65) записи из DNS-ответа.
-     * Это предотвращает подсказки QUIC (alpn="h3" в type 65) и IPv6-трафик мимо TUN.
+     * DNS responses are returned byte-for-byte. Rewriting compressed DNS answer
+     * sections can invalidate compression pointers in authority/additional records.
+     * IPv6 and QUIC are handled at the TUN packet layer instead.
      */
     private fun filterDnsResponse(data: ByteArray): ByteArray {
         if (data.size < 12) return data
