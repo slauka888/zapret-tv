@@ -171,9 +171,9 @@ class UpdatesScreen(activity: MainActivity) : BaseScreen(activity) {
         content.addView(apkCard)
 
         manifestRow = rowCard(
-            "URL манифеста APK",
-            "не задан",
-            "JSON {\"versionCode\":2,\"versionName\":\"1.1.0\",\"apkUrl\":\"https://…/zapret-tv.apk\",\"notes\":\"…\"}\nили ссылка GitHub API …/releases/latest. Пусто — самообновление выключено.",
+            "Источник обновлений APK",
+            "GitHub Releases",
+            "По умолчанию Zapret TV проверяет последний опубликованный релиз проекта на GitHub. Можно указать собственный JSON/API URL; очистите поле, чтобы отключить самообновление.",
             12f
         ) { openManifestDialog() }.apply {
             layoutParams = LinearLayout.LayoutParams(
@@ -232,7 +232,7 @@ class UpdatesScreen(activity: MainActivity) : BaseScreen(activity) {
         showInputDialog(
             activity,
             "URL манифеста APK",
-            "Прямая ссылка на JSON с версией и ссылкой на APK либо на GitHub Releases API (/releases/latest). Оставьте пустым, чтобы отключить самообновление APK.",
+            "По умолчанию используется GitHub Releases проекта Zapret TV. Можно указать собственный JSON или GitHub Releases API URL. Очистите поле, чтобы отключить самообновление APK.",
             initial = prefs.apkManifestUrl,
             hint = "https://example.com/zapret-tv-update.json",
             inputTypeFlags = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI,
@@ -244,7 +244,7 @@ class UpdatesScreen(activity: MainActivity) : BaseScreen(activity) {
             }
         ) { value ->
             prefs.apkManifestUrl = value
-            AppController.toast(if (value.isEmpty()) "URL манифеста очищен" else "URL манифеста сохранён")
+            AppController.toast(if (value.isEmpty()) "Самообновление APK выключено" else "Источник обновлений APK сохранён")
             refresh()
             manifestRow.post { manifestRow.requestFocus() }
         }
@@ -306,7 +306,11 @@ class UpdatesScreen(activity: MainActivity) : BaseScreen(activity) {
         autoUpdateValue.text = if (prefs.autoUpdate) "ВКЛ" else "ВЫКЛ"
         autoUpdateValue.setTextColor(if (prefs.autoUpdate) Pal.ACCENT else Pal.MUTED)
 
-        manifestValue.text = if (prefs.apkManifestUrl.isBlank()) "не задан" else shortUrl(prefs.apkManifestUrl)
+        manifestValue.text = when {
+            prefs.apkManifestUrl.isBlank() -> "выключено"
+            prefs.usesDefaultApkManifestUrl -> "GitHub Releases • по умолчанию"
+            else -> shortUrl(prefs.apkManifestUrl)
+        }
         manifestValue.setTextColor(if (prefs.apkManifestUrl.isBlank()) Pal.MUTED else Pal.ACCENT)
 
         errorsCard.visibility = View.GONE
@@ -394,7 +398,7 @@ class UpdatesScreen(activity: MainActivity) : BaseScreen(activity) {
         val msg = when {
             checking -> "Проверка обновления…"
             updates.apkMessage.isNotBlank() -> updates.apkMessage
-            prefs.apkManifestUrl.isBlank() -> "Самообновление APK не настроено: укажите URL манифеста"
+            prefs.apkManifestUrl.isBlank() -> "Самообновление APK выключено: укажите источник обновлений"
             else -> "Нажмите «Проверить обновления сейчас», чтобы узнать о новой версии"
         }
         apkStatus.text = msg
