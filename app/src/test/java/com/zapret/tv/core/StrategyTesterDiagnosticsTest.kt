@@ -1,5 +1,8 @@
 package com.zapret.tv.core
 
+import com.zapret.tv.data.ServiceProbeSummary
+import com.zapret.tv.data.StrategyResult
+
 import java.net.ConnectException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
