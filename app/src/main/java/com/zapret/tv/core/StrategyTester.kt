@@ -264,6 +264,9 @@ class StrategyTester(
             for (group in groups) {
                 val groupAttempts = attempts.filter { it.target.serviceId == group.serviceId }
                 if (groupAttempts.isEmpty()) continue
+                val diagnosticAttempts = groupAttempts.filter {
+                    isYoutubeCdnDiagnosticTarget(it.target.url)
+                }
                 val scoredAttempts = groupAttempts.filterNot {
                     isYoutubeCdnDiagnosticTarget(it.target.url)
                 }
@@ -309,6 +312,8 @@ class StrategyTester(
                         ";diagnosticOnly=" + (groupAttempts.size - scoredAttempts.size) +
                         ";httpResponses=" + groupAttempts.count { isHttpResponseReachable(it.details.httpStatus) } +
                         ";transportFailures=" + groupAttempts.count { !isHttpResponseReachable(it.details.httpStatus) } +
+                        ";cdnHttpResponses=" + diagnosticAttempts.count { isHttpResponseReachable(it.details.httpStatus) } +
+                        ";cdnTransportFailures=" + diagnosticAttempts.count { !isHttpResponseReachable(it.details.httpStatus) } +
                         ";failures=" + failureCounts +
                         ";failedTargetsSample=" + failedTargets +
                         ";targetOutcomes=" + targetOutcomes +
