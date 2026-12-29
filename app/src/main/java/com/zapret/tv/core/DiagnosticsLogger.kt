@@ -7,8 +7,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedOutputStream
 import java.io.File
-import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.util.ArrayDeque
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
@@ -20,13 +20,20 @@ import java.util.zip.ZipOutputStream
  * to this logger. No network upload is performed.
  */
 object DiagnosticsLogger {
-    private const val MAX_LOG_BYTES = 512 * 1024L
+    // Keep the active process log compact; the exported archive is limited to this
+    // process session and never bundles logs from earlier app launches.
+    private const val MAX_LOG_BYTES = 180 * 1024L
+    private const val MAX_EXPORT_LOG_BYTES = 180 * 1024
+    private const val LOG_ENTRY_NAME = "latest-session.ndjson"
 
     @Volatile
     private var currentLogName = "events.ndjson"
 
     @Volatile
     private var previousLogName = "events-previous.ndjson"
+
+    @Volatile
+    private var sessionStartedAt = 0L
 
     private val lock = Any()
 
@@ -46,8 +53,18 @@ object DiagnosticsLogger {
         val processSuffix = Process.myPid().toString()
         currentLogName = "events-" + processSuffix + ".ndjson"
         previousLogName = "events-" + processSuffix + "-previous.ndjson"
+        synchronized(lock) {
+            // PIDs can be reused. Never append a new app launch to an old session.
+            val staleCurrent = File(directory, currentLogName)
+            if (staleCurrent.exists()) {
+                val previous = File(directory, previousLogName)
+                if (previous.exists()) previous.delete()
+                if (!staleCurrent.renameTo(previous)) staleCurrent.delete()
+            }
+        }
         pruneLogs(directory)
         logDirectory = directory
+        sessionStartedAt = System.currentTimeMillis()
         event(
             "app.started",
             "sdk=${Build.VERSION.SDK_INT};abi=${Build.SUPPORTED_ABIS.firstOrNull() ?: "unknown"}"
@@ -90,7 +107,7 @@ object DiagnosticsLogger {
             .take(512)
     }
 
-    /** Creates a local ZIP. The fixed filename is exposed read-only by ApkFileProvider. */
+    /** Creates a local ZIP containing only the latest app-process session. */
     fun export(context: Context): File {
         val directory = logDirectory ?: File(context.filesDir, "diagnostics").apply { mkdirs() }
         val outputDirectory = File(context.cacheDir, "diagnostic-share").apply { mkdirs() }
@@ -108,6 +125,9 @@ object DiagnosticsLogger {
                 .put("sdkInt", Build.VERSION.SDK_INT)
                 .put("supportedAbis", abis)
                 .put("exportedAt", System.currentTimeMillis())
+                .put("sessionStartedAt", sessionStartedAt)
+                .put("logScope", "current app process only; previous launches excluded")
+                .put("logLimitBytes", MAX_EXPORT_LOG_BYTES)
                 .put(
                     "privacy",
                     "Local diagnostic events only. No IP addresses, domains, DNS queries, URLs, credentials or packet payloads."
@@ -118,16 +138,14 @@ object DiagnosticsLogger {
                 zip.write(metadata.toString(2).toByteArray(Charsets.UTF_8))
                 zip.closeEntry()
 
-                val logs = directory.listFiles { file ->
-                    file.isFile && file.name.startsWith("events-") && file.name.endsWith(".ndjson")
-                }.orEmpty().sortedBy { it.name }
-                for (file in logs) addLog(zip, file, file.name)
+                val current = File(directory, currentLogName)
+                addLatestLog(zip, current)
             }
         }
         return output
     }
 
-    /** Keep a bounded number of per-process log segments. */
+    /** Keep a bounded number of per-process log segments on disk; exports ignore them. */
     private fun pruneLogs(directory: File) {
         try {
             val files = directory.listFiles { file ->
@@ -138,10 +156,29 @@ object DiagnosticsLogger {
         }
     }
 
-    private fun addLog(zip: ZipOutputStream, file: File, entryName: String) {
+    /** Preserve complete newest JSON lines, never cutting a record in half. */
+    private fun addLatestLog(zip: ZipOutputStream, file: File) {
         if (!file.isFile) return
-        zip.putNextEntry(ZipEntry(entryName))
-        FileInputStream(file).use { it.copyTo(zip) }
-        zip.closeEntry()
+        try {
+            val lines = file.readLines(Charsets.UTF_8)
+            val newestFirst = ArrayDeque<String>()
+            var bytes = 0
+            for (line in lines.asReversed()) {
+                val lineBytes = line.toByteArray(Charsets.UTF_8).size + 1
+                if (lineBytes > MAX_EXPORT_LOG_BYTES) continue
+                if (bytes + lineBytes > MAX_EXPORT_LOG_BYTES) break
+                newestFirst.addFirst(line)
+                bytes += lineBytes
+            }
+            if (newestFirst.isEmpty()) return
+            zip.putNextEntry(ZipEntry(LOG_ENTRY_NAME))
+            for (line in newestFirst) {
+                zip.write(line.toByteArray(Charsets.UTF_8))
+                zip.write('\n'.code)
+            }
+            zip.closeEntry()
+        } catch (_: Exception) {
+            // A damaged log must not prevent exporting device metadata.
+        }
     }
 }
