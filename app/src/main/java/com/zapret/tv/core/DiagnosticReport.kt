@@ -47,22 +47,53 @@ object DiagnosticReport {
         val metricKeys = arrayOf(
             "quic4Blocked", "quic6Blocked", "dnsQueries", "dohSuccess",
             "dohFailure", "dnsFallback", "ipv6Blocked", "ipv6Forwarded",
-            "packetsForwarded", "tunnelExitCode"
+            "packetsForwarded", "dotForwarded", "tunnelExitCode"
         )
         val compactMetrics = JSONObject()
         metricKeys.forEach { key -> if (metrics.has(key)) compactMetrics.put(key, metrics.optLong(key)) }
         root.put("m", compactMetrics)
 
-        val payload = "ZAPRET-TV-DIAG/1\n" + root.toString()
+        // Keep a small tail of useful probe/tunnel events in the QR payload.
+        // No hostnames, IPs, exception messages or packet data are stored here.
+        val sourceEvents = DiagnosticStore.recentEvents(context, 48)
+        val compactEvents = JSONArray()
+        for (index in sourceEvents.length() - 1 downTo 0) {
+            if (compactEvents.length() >= 8) break
+            val event = sourceEvents.optJSONObject(index) ?: continue
+            val name = event.optString("event")
+            if (!name.startsWith("probe_") &&
+                name !in setOf(
+                    "probe_failure_group", "strategy_result", "autotest_finished",
+                    "packet_pipeline_error", "hev_tunnel_exit", "dns_fallback_error"
+                )
+            ) continue
+            compactEvents.put(JSONObject().apply {
+                put("e", name.take(24))
+                listOf("strategyId", "phase", "status", "code", "exception", "passed", "total", "count")
+                    .forEach { key ->
+                        if (event.has(key)) put(key.take(12), event.opt(key))
+                    }
+            })
+        }
+        root.put("events", compactEvents)
+
+        fun encoded(value: JSONObject): String = "ZAPRET-TV-DIAG/1\n" + value.toString()
+        var payload = encoded(root)
         if (payload.toByteArray(Charsets.UTF_8).size <= QR_MAX_UTF8_BYTES) return payload
 
-        // Keep the QR useful even on unusually long strategy names or device models.
-        root.remove("s")
-        root.remove("n")
-        val reduced = "ZAPRET-TV-DIAG/1\n" + root.toString()
-        if (reduced.toByteArray(Charsets.UTF_8).size <= QR_MAX_UTF8_BYTES) return reduced
+        // Shrink optional device and traffic detail but retain the failure signal.
+        root.remove("createdAt")
+        root.remove("traffic")
+        root.remove("services")
+        root.optJSONObject("device")?.apply {
+            remove("manufacturer")
+            remove("model")
+        }
+        root.optJSONObject("state")?.remove("selectedStrategyName")
+        payload = encoded(root)
+        if (payload.toByteArray(Charsets.UTF_8).size <= QR_MAX_UTF8_BYTES) return payload
 
-        // Final fallback: essential version, mode, result and tunnel counters only.
+        // Final fallback: version, runtime flags, summary, compact VPN counters and events.
         val minimal = JSONObject().apply {
             put("v", BuildConfig.VERSION_NAME)
             put("vc", BuildConfig.VERSION_CODE)
@@ -71,10 +102,19 @@ object DiagnosticReport {
             put("mode", if (AppController.prefs.proxyMode) "proxy" else "vpn")
             put("quic", AppController.prefs.blockQuic)
             put("ipv6", AppController.prefs.ipv6)
+            put("strategy", AppController.strategies.selected().id)
             put("test", AppController.prefs.lastTestSummary.take(140))
             put("m", compactMetrics)
+            put("events", compactEvents)
         }
-        return "ZAPRET-TV-DIAG/1\n" + minimal.toString()
+        payload = encoded(minimal)
+        if (payload.toByteArray(Charsets.UTF_8).size <= QR_MAX_UTF8_BYTES) return payload
+
+        // Extremely defensive fallback for pathological strategy names or event data.
+        compactEvents.put(JSONObject().put("e", "qr_payload_truncated"))
+        minimal.remove("events")
+        minimal.put("events", JSONArray().put(JSONObject().put("e", "qr_payload_truncated")))
+        return encoded(minimal)
     }
 
     private fun base(context: Context, compact: Boolean): JSONObject {
