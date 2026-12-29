@@ -200,38 +200,104 @@ class Manager(tk.Tk):
 
     def scan_worker(self):
         try:
+            ensure_adb_server()
+            states = read_adb_devices()
+            ready_now = {
+                serial: (f"Android TV / USB {serial}" if ":" not in serial else f"Android TV по сети {serial}")
+                for serial, state in states.items() if state == "device"
+            }
+            # Reuse an already-authorized ADB transport. Do not rescan the LAN
+            # when the TV is already connected to the local ADB server.
+            if ready_now:
+                self.events.put(("devices", ready_now))
+                self.post(f"Телевизор уже подключён к ADB. Доступно устройств: {len(ready_now)}.")
+                return
+
+            unauthorized = [s for s, state in states.items() if state == "unauthorized"]
+            offline = [s for s, state in states.items() if state == "offline"]
             nets = local_networks()
             if not nets:
-                self.post("Не удалось определить локальную подсеть. Проверьте подключение к Wi‑Fi/Ethernet и VPN.")
-                self.after(0, lambda: self.find_btn.config(state="normal"))
+                self.events.put(("devices", {}))
+                if unauthorized:
+                    self.post("ADB видит телевизор, но ожидает подтверждения RSA на ТВ. Разрешите подключение и нажмите «Обновить список».")
+                elif offline:
+                    self.post("ADB видит телевизор в состоянии offline, но локальная подсеть не определена. Переподключите ADB по сети и повторите поиск.")
+                else:
+                    self.post("Не удалось определить локальную подсеть. Проверьте Wi‑Fi/Ethernet и доступ VPN к локальной сети.")
                 return
+
             hosts = []
             for net in nets:
                 hosts.extend(str(ip) for ip in net.hosts())
             self.post(f"Проверяю {len(hosts)} адресов в локальной сети…")
             with concurrent.futures.ThreadPoolExecutor(max_workers=100) as pool:
                 open_ips = [ip for ip in pool.map(port_open, hosts) if ip]
-            current = {}
+
+            if not open_ips:
+                self.events.put(("devices", {}))
+                if unauthorized:
+                    self.post("Телевизор найден через ADB, но не авторизован. Подтвердите RSA-запрос на экране ТВ и нажмите «Обновить список».")
+                elif offline:
+                    self.post("Старое ADB-соединение осталось в состоянии offline, а порт 5555 сейчас недоступен. Включите ADB по сети на ТВ и повторите поиск.")
+                else:
+                    self.post("ADB-порт 5555 не найден. Убедитесь, что ADB по сети включён и ТВ с компьютером находятся в одной локальной сети.")
+                return
+
+            self.post(f"Найдено открытых ADB-портов: {len(open_ips)}. Подключаюсь и жду авторизацию…")
             for ip in open_ips:
-                self.post(f"Обнаружен ADB на {ip}, подключаюсь…")
-                run_adb(["connect", f"{ip}:{PORT}"], timeout=8)
-                time.sleep(0.25)
-            result = run_adb(["devices", "-l"], timeout=12)
-            for line in result.stdout.decode("utf-8", "replace").splitlines()[1:]:
-                parts = line.split()
-                if len(parts) >= 2 and parts[1] == "device":
-                    serial = parts[0]
-                    label = f"Android TV по сети {serial}" if ":" in serial else f"Android TV / USB {serial}"
-                    current[serial] = label
-            self.events.put(("devices", current))
-            if current:
-                self.post(f"Готово. Доступно устройств: {len(current)}.")
-            elif open_ips:
-                self.post("ADB-порт найден, но телевизор не авторизовал компьютер. Подтвердите запрос RSA на экране ТВ и нажмите «Обновить список».")
+                serial = f"{ip}:{PORT}"
+                state = states.get(serial)
+                if state == "device":
+                    continue
+
+                if state == "offline":
+                    run_adb(["disconnect", serial], timeout=8)
+
+                connect = run_adb(["connect", serial], timeout=15)
+                connect_text = (connect.stdout + connect.stderr).decode("utf-8", "replace").strip()
+                self.post(f"ADB {serial}: {connect_text or 'запрос подключения отправлен'}")
+
+                # adb connect often returns before Android TV has completed
+                # RSA authorization and transitioned to state "device".
+                deadline = time.monotonic() + 15.0
+                last_state = None
+                while time.monotonic() < deadline:
+                    current_states = read_adb_devices()
+                    last_state = current_states.get(serial)
+                    if last_state == "device":
+                        states = current_states
+                        break
+                    if last_state == "unauthorized":
+                        self.post(f"Ожидаю подтверждение RSA на телевизоре ({serial})…")
+                    elif last_state == "offline":
+                        self.post(f"Телевизор отвечает, ADB устанавливает соединение ({serial})…")
+                    time.sleep(0.5)
+                else:
+                    states = read_adb_devices()
+
+                states.update(read_adb_devices())
+
+            found = {
+                serial: (f"Android TV / USB {serial}" if ":" not in serial else f"Android TV по сети {serial}")
+                for serial, state in states.items() if state == "device"
+            }
+            self.events.put(("devices", found))
+            if found:
+                self.post(f"Готово. ADB-соединение подтверждено. Доступно устройств: {len(found)}.")
+                return
+
+            unauthorized = [s for s, state in states.items() if state == "unauthorized"]
+            offline = [s for s, state in states.items() if state == "offline"]
+            if unauthorized:
+                self.post("Телевизор найден, но не авторизовал компьютер. Подтвердите RSA-запрос на экране ТВ, затем нажмите «Обновить список».")
+            elif offline:
+                self.post("Телевизор найден, но ADB остался в состоянии offline. Проверьте ADB-отладку по сети и повторите поиск.")
             else:
-                self.post("Телевизор не найден. Проверьте, что ADB по сети включён и компьютер с ТВ в одной локальной сети. VPN может блокировать обнаружение.")
+                self.post("ADB-порт найден, но устройство не появилось в списке. Проверьте RSA-подтверждение на ТВ и попробуйте «Обновить список».")
+        except subprocess.TimeoutExpired:
+            self.post("ADB не ответил вовремя. Перезапустите поиск: программа повторит подключение и проверит состояние телевизора.")
         except Exception as exc:
-            self.post(f"Ошибка поиска: {exc}")
+            self.post(f"Ошибка поиска/ADB: {exc}")
         finally:
             self.after(0, lambda: self.find_btn.config(state="normal"))
 
