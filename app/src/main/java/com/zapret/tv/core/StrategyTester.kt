@@ -72,6 +72,10 @@ class StrategyTester(
         Log.d(TAG, "Auto-test started. strategies=" + total + " probes=" + targets.size +
             " services=" + groups.map { it.serviceId } + " timeout=" + prefs.testTimeoutMs)
         val timeout = prefs.testTimeoutMs.coerceIn(800, 8000)
+        DiagnosticsLogger.event(
+            "autotest.plan",
+            "strategies=" + total + ";targets=" + targets.size + ";services=" + groups.size + ";timeoutMs=" + timeout
+        )
         var best: StrategyResult? = null
         var bestName: String? = null
         var tested = 0
@@ -97,6 +101,10 @@ class StrategyTester(
             }
             val r = result ?: continue
             tested++
+            DiagnosticsLogger.event(
+                "autotest.strategy.result",
+                "id=" + r.strategyId + ";passed=" + r.passed + ";total=" + r.total + ";avgMs=" + r.avgMs
+            )
             strategies.recordResult(r)
             onResult(r)
             Log.d(TAG, "Strategy " + strategy.id + " result: passed=" + r.passed + "/" + r.total +
