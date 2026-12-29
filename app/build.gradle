@@ -85,6 +85,13 @@ android {
         unitTests {
             includeAndroidResources = true
             returnDefaultValues = true
+            // Robolectric fetches instrumented Android framework jars at test runtime.
+            // Use the canonical Maven Central hostname, which is also used by Gradle's
+            // mavenCentral() repository, rather than Robolectric's repo1 default.
+            all {
+                systemProperty "robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2"
+                systemProperty "robolectric.dependency.repo.id", "central"
+            }
         }
     }
 }
