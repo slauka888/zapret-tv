@@ -23,29 +23,33 @@ Known test device: HARTENS HTY-55UHD06B-S2, Android 9, 32-bit ARM (`armeabi-v7a`
 ## Current repository state (reviewed 2026-12-29)
 
 - Active work branch: `work/diagnostics-hardening`.
-- Draft PR #3: https://github.com/slauka888/zapret-tv/pull/3
-- Stable `master` must remain unchanged; last confirmed protected SHA in prior handoff: `78d3e979e561085179e79c2b4717086809ef6722`. Re-query live before relying on it.
-- Current branch head at handoff edit: `5c7e5c28912bbcdf4f43a3e167220213b31932a6`.
-- Mandatory project docs are in place: root `AGENTS.md`, `docs/DEVELOPMENT_WORKFLOW.md`, `docs/DECISIONS.md`; README links to all required startup docs.
-- Latest push run: #234, in progress, SHA `5c7e5c28912bbcdf4f43a3e167220213b31932a6`: https://github.com/slauka888/zapret-tv/actions/runs/52588950758
-- Latest PR run: #235, in progress, same SHA: https://github.com/slauka888/zapret-tv/actions/runs/52588963778
-- CI is not yet a verified Developer update. Do not tell the user an in-app update exists until the newest push run for the current branch head succeeds and the Developer prerelease asset/digest are verified.
-- PR #3 remains Draft and unmerged. Do not merge or publish Stable without explicit approval.
+- Current branch head: `d9f17ba72034022243d101286383138baace4d27`.
+- Draft PR #3: https://github.com/slauka888/zapret-tv/pull/3 — open, Draft, unmerged.
+- Stable `master` last confirmed SHA: `78d3e979e561085179e79c2b4717086809ef6722`; Stable was not changed.
+- Latest push CI run #248 (run ID 52597020739) and PR CI run #249 (run ID 52597031100) both passed on the current head. Worker tests, Robolectric unit tests, lint and Developer APK build passed.
+- Developer prerelease: https://github.com/slauka888/zapret-tv/releases/tag/dev-100248
+- Developer package: `com.zapret.tv.debug`; version `1.1.0-dev.248`; versionCode `100248`.
+- APK asset: `zapret-tv-developer.apk`, 2,485,672 bytes, SHA-256 `d208dfefdf9f1c689d7e7e329379f3427040de6011006e761bd93da8438d2bb4`.
+- CI artifact: `zapret-tv-developer-d9f17ba72034022243d101286383138baace4d27`, expires 2027-01-05.
+- Stable build/publish jobs were skipped. Do not merge the Draft PR or publish Stable without explicit approval.
 
-## Developer update channel — restored, awaiting CI verification
+## Developer diagnostics upload — implementation deployed, GitHub credential pending
 
-The Developer self-update path was missing from the diagnostics-hardening branch and has now been restored in the current working changes.
+- Developer settings now show one action: **Отправить диагностику**. First use prompts for a one-time 12-digit pairing code; later uses upload directly and show a receipt ID/link or a clear error.
+- Stable build has no diagnostics upload row and a blank upload endpoint; server validates package `com.zapret.tv.debug`.
+- Android creates a P-256 signing key in Android Keystore. Only its public key is registered. Each upload signs timestamp, nonce and SHA-256 of the report.
+- Cloudflare Worker `zapret-tv-diagnostics` is deployed on account subdomain `grizzled-bite.workers.dev`; workers.dev endpoint is enabled, previews disabled. Worker URL compiled into Developer build: `https://zapret-tv-diagnostics.grizzled-bite.workers.dev`.
+- Durable Object SQLite namespace and migration `v1` are deployed. Worker tests cover Developer-only schema validation, server-side sanitization, one-time pairing, replay prevention, upload quotas, global/source pairing attempt limits and streamed request size limits.
+- `RATE_LIMIT_HMAC_SECRET` is configured as a Worker secret. The raw client IP is not stored; only a keyed HMAC fingerprint is used for temporary rate-limit buckets.
+- **Not yet operational for uploads:** `GITHUB_TOKEN`, `PAIRING_CODE` and `PAIRING_CODE_EXPIRES_AT` are not configured. Worker currently rejects pairing / report writes until these are supplied. Do not provide a pairing code to the TV yet.
+- Required user action: create a fine-grained GitHub token restricted to repository `slauka888/zapret-diagnoz`, with Contents: Read and write only, and add it as Worker secret `GITHUB_TOKEN` in Cloudflare Dashboard. Never send the token in chat or embed it in APK. After verifying that secret exists, provision a short-lived one-time pairing code and expiry.
+- Worker source and setup guide: `cloudflare/diagnostics-worker/`; operational/privacy details: `docs/DIAGNOSTICS.md`.
+- Reports are explicitly user initiated, max 64 KiB, sanitized in app and Worker, rate limited to five per device per hour. GitHub token is held only as a Cloudflare Worker secret.
 
-- Installed Developer channel remains `com.zapret.tv.debug`; the old persistent Developer signing identity from the previously working channel has been restored for CI. Never replace it.
-- Debug version name is `1.1.0-dev.<GitHub run number>` and manifest versionCode is `100000 + run_number`, so each published build upgrades the previous one.
-- `Prefs` now selects the Developer GitHub Releases list (`/releases?per_page=20`) for debug builds and the Stable latest release for non-debug builds. A previously saved Stable default URL is migrated to the Developer feed on debug builds.
-- `UpdateManager` accepts the GitHub prerelease array, selects the newest non-draft `dev-*` prerelease, requires the `zapret-tv-developer.apk` asset and its GitHub SHA-256 digest, and compares against PackageManager's installed longVersionCode.
-- CI now builds/signs Developer APKs on work/fix branches and PRs, uploads the build artifact, then publishes a GitHub prerelease only for a successful push/workflow_dispatch on `work/diagnostics-hardening`. Stable publishing remains tag-only.
-- CI cancels superseded runs and the publish job independently checks the branch head before creating a prerelease. Verify the newest push run for the current branch head. Do not tell the user an in-app update exists until the push run completes, the prerelease `dev-<versionCode>` contains `zapret-tv-developer.apk`, and the release API exposes a valid SHA-256 digest.
-- Expected next published Developer build will have version name `1.1.0-dev.<run number>` and versionCode `100000 + run number`; the exact run number must be read from the successful push run, not guessed.
 ## Build and verification
 
 Local/CI baseline:
+- Diagnostics Worker tests: `node --test cloudflare/diagnostics-worker/worker.test.mjs`
 - Unit tests: `./gradlew :app:testDebugUnitTest --console=plain`
 - Lint: `./gradlew :app:lintRelease --console=plain`
 - Developer/PR debug APK build currently used on this branch: `./gradlew :app:assembleDebug --console=plain`
