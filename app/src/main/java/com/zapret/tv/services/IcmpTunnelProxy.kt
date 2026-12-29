@@ -12,6 +12,8 @@ import java.io.FileDescriptor
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.nio.ByteBuffer
+import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.atomic.AtomicLong
 
 /**
@@ -42,6 +44,9 @@ class IcmpTunnelProxy(
     private var running = true
 
     private val dohClient = DoHClient(socksProxyPort = 1080)
+    private val dnsExecutor = Executors.newFixedThreadPool(2) { task ->
+        Thread(task, "zapret-doh").apply { isDaemon = true }
+    }
     private val quic4Blocked = AtomicLong()
     private val quic6Blocked = AtomicLong()
     private val dnsQueries = AtomicLong()
@@ -165,36 +170,50 @@ class IcmpTunnelProxy(
                             // original packet through hev instead of black-holing DNS.
                             if (dstPort == 53 && firstFragment) {
                                 dnsQueries.incrementAndGet()
-                                val dnsPayloadOffset = ihl + 8
-                                val dnsPayloadLen = len - dnsPayloadOffset
-                                var delivered = false
-                                if (dnsPayloadLen >= 12) {
-                                    try {
-                                        val dnsQuery = buf.copyOfRange(dnsPayloadOffset, len)
-                                        val dnsResponse = dohClient.resolve(dnsQuery)
-                                        if (dnsResponse != null) {
-                                            val reply = buildDnsReplyPacket(buf, len, ihl, dnsResponse)
-                                            if (reply != null) {
-                                                synchronized(tunOut) {
-                                                    tunOut.write(reply)
-                                                    tunOut.flush()
+                                val originalPacket = buf.copyOf(len)
+                                try {
+                                    // DoH runs off the TUN pump so a slow DNS resolver
+                                    // cannot pause forwarding of unrelated TCP/UDP packets.
+                                    dnsExecutor.execute {
+                                        var delivered = false
+                                        val dnsPayloadOffset = ihl + 8
+                                        val dnsPayloadLen = originalPacket.size - dnsPayloadOffset
+                                        if (dnsPayloadLen >= 12 && running) {
+                                            try {
+                                                val dnsQuery = originalPacket.copyOfRange(dnsPayloadOffset, originalPacket.size)
+                                                val dnsResponse = dohClient.resolve(dnsQuery)
+                                                if (dnsResponse != null && running) {
+                                                    val reply = buildDnsReplyPacket(originalPacket, originalPacket.size, ihl, dnsResponse)
+                                                    if (reply != null) {
+                                                        synchronized(tunOut) {
+                                                            tunOut.write(reply)
+                                                            tunOut.flush()
+                                                        }
+                                                        dohSuccess.incrementAndGet()
+                                                        delivered = true
+                                                    }
                                                 }
-                                                dohSuccess.incrementAndGet()
-                                                delivered = true
+                                            } catch (t: Throwable) {
+                                                Log.w(TAG, "DoH query failed; falling back to UDP DNS (${t.javaClass.simpleName})")
                                             }
                                         }
-                                    } catch (t: Throwable) {
-                                        Log.w(TAG, "DoH query failed; falling back to UDP DNS (${t.javaClass.simpleName})")
+                                        if (!delivered && running) {
+                                            dohFailure.incrementAndGet()
+                                            dnsFallback.incrementAndGet()
+                                            try {
+                                                synchronized(hevOut) { hevOut.write(originalPacket) }
+                                            } catch (t: Throwable) {
+                                                DiagnosticStore.record(context, "vpn", "dns_fallback_error", mapOf("exception" to t.javaClass.simpleName))
+                                            }
+                                        }
+                                        flushMetrics()
                                     }
-                                }
-                                if (!delivered) {
+                                } catch (_: RejectedExecutionException) {
                                     dohFailure.incrementAndGet()
                                     dnsFallback.incrementAndGet()
                                     try {
-                                        hevOut.write(buf, 0, len)
-                                    } catch (_: Exception) {
-                                        break
-                                    }
+                                        synchronized(hevOut) { hevOut.write(originalPacket) }
+                                    } catch (_: Exception) {}
                                 }
                                 flushMetrics()
                                 continue
@@ -336,6 +355,7 @@ class IcmpTunnelProxy(
 
     fun stop() {
         running = false
+        dnsExecutor.shutdownNow()
         flushMetrics(force = true)
         DiagnosticStore.record(context, "vpn", "packet_pipeline_stop", mapOf("phase" to "stop"))
         tunToHevThread?.interrupt()
