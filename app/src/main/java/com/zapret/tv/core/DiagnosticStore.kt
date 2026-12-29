@@ -17,6 +17,8 @@ object DiagnosticStore {
     private const val LOCK_FILE = "diagnostic-store.lock"
     private const val MAX_EVENTS = 160
 
+    private val processLock = Any()
+
     private val allowedKeys = setOf(
         "phase", "status", "code", "exception", "count", "durationMs",
         "strategyId", "passed", "total", "avgMs", "enabled", "reason"
@@ -54,7 +56,9 @@ object DiagnosticStore {
         val safe = JSONObject().apply {
             put("updatedAt", System.currentTimeMillis())
             for ((key, value) in values) {
-                if (key.matches(Regex("[a-zA-Z][a-zA-Z0-9]{0,31}"))) put(key, value.coerceAtLeast(0L))
+                if (key.matches(Regex("[a-zA-Z][a-zA-Z0-9]{0,31}"))) {
+                    put(key, if (key == "tunnelExitCode") value else value.coerceAtLeast(0L))
+                }
             }
         }
         withLock(context) {
@@ -94,15 +98,24 @@ object DiagnosticStore {
     private fun cleanValue(value: String): String =
         value.filter { it.isLetterOrDigit() || it in " _-.:/" }.take(80)
 
-    private inline fun <T> withLock(context: Context, block: () -> T): T {
+    private fun <T> withLock(context: Context, block: () -> T): T = synchronized(processLock) {
         val lockFile = File(context.filesDir, LOCK_FILE)
-        return try {
-            RandomAccessFile(lockFile, "rw").use { raf ->
-                val lock = raf.channel.lock()
-                try { block() } finally { lock.release() }
-            }
+        val raf = try {
+            RandomAccessFile(lockFile, "rw")
         } catch (_: Exception) {
+            return@synchronized block()
+        }
+        val fileLock = try {
+            raf.channel.lock()
+        } catch (_: Exception) {
+            try { raf.close() } catch (_: Exception) {}
+            return@synchronized block()
+        }
+        try {
             block()
+        } finally {
+            try { fileLock.release() } catch (_: Exception) {}
+            try { raf.close() } catch (_: Exception) {}
         }
     }
 }
