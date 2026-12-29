@@ -3,6 +3,7 @@ package com.zapret.tv
 import android.Manifest
 import android.app.Activity
 import android.content.Intent
+import android.content.ClipData
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.net.VpnService
@@ -16,6 +17,7 @@ import android.view.WindowInsetsController
 import android.widget.FrameLayout
 import android.widget.Toast
 import com.zapret.tv.core.AppController
+import com.zapret.tv.core.DiagnosticsLogger
 import com.zapret.tv.ui.BaseScreen
 import com.zapret.tv.ui.DashboardScreen
 import com.zapret.tv.ui.ScreenId
@@ -224,6 +226,44 @@ class MainActivity : Activity(), AppController.Listener {
         navigate(ScreenId.STRATEGIES)
         if (!alreadyTesting) {
             container.post { AppController.startAutoTest() }
+        }
+    }
+
+    /**
+     * Build a privacy-redacted archive locally and open the Android share sheet.
+     * Zapret TV never uploads the archive automatically.
+     */
+    fun shareDiagnostics() {
+        AppController.toast("Готовлю диагностический архив…")
+        Thread({
+            try {
+                DiagnosticsLogger.export(applicationContext)
+                runOnUiThread {
+                    val uri = Uri.Builder()
+                        .scheme("content")
+                        .authority(packageName + ".apkprovider")
+                        .appendPath("diagnostics.zip")
+                        .build()
+                    val send = Intent(Intent.ACTION_SEND).apply {
+                        type = "application/zip"
+                        putExtra(Intent.EXTRA_STREAM, uri)
+                        clipData = ClipData.newUri(contentResolver, "Zapret TV diagnostics", uri)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    try {
+                        startActivity(Intent.createChooser(send, "Отправить диагностический архив"))
+                    } catch (t: Throwable) {
+                        Toast.makeText(this, "Архив создан, но приложение для отправки не найдено", Toast.LENGTH_LONG).show()
+                    }
+                }
+            } catch (t: Throwable) {
+                runOnUiThread {
+                    Toast.makeText(this, "Не удалось создать диагностический архив", Toast.LENGTH_LONG).show()
+                }
+            }
+        }, "zapret-diagnostics-export").apply {
+            isDaemon = true
+            start()
         }
     }
 
