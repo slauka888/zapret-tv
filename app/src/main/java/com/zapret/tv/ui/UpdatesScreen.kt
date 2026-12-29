@@ -172,8 +172,12 @@ class UpdatesScreen(activity: MainActivity) : BaseScreen(activity) {
 
         manifestRow = rowCard(
             "Источник обновлений APK",
-            "GitHub Releases",
-            "По умолчанию Zapret TV проверяет последний опубликованный релиз проекта на GitHub. Можно указать собственный JSON/API URL; очистите поле, чтобы отключить самообновление.",
+            if (BuildConfig.DEBUG) "GitHub Developer Builds" else "GitHub Releases",
+            if (BuildConfig.DEBUG) {
+                "Тестовая версия автоматически проверяет последние Developer-сборки проекта. Стабильный релиз обновляется отдельно."
+            } else {
+                "Стабильная версия проверяет опубликованные GitHub Releases проекта."
+            } + " Можно указать собственный JSON/API URL; очистите поле, чтобы отключить самообновление APK.",
             12f
         ) { openManifestDialog() }.apply {
             layoutParams = LinearLayout.LayoutParams(
@@ -308,7 +312,11 @@ class UpdatesScreen(activity: MainActivity) : BaseScreen(activity) {
 
         manifestValue.text = when {
             prefs.apkManifestUrl.isBlank() -> "выключено"
-            prefs.usesDefaultApkManifestUrl -> "GitHub Releases • по умолчанию"
+            prefs.usesDefaultApkManifestUrl -> if (BuildConfig.DEBUG) {
+                "GitHub Developer • по умолчанию"
+            } else {
+                "GitHub Releases • по умолчанию"
+            }
             else -> shortUrl(prefs.apkManifestUrl)
         }
         manifestValue.setTextColor(if (prefs.apkManifestUrl.isBlank()) Pal.MUTED else Pal.ACCENT)
