@@ -65,8 +65,8 @@ class SettingsScreen(activity: MainActivity) : BaseScreen(activity) {
 
     override fun build(): View {
         val root = baseRoot()
-        val shownVersionCode = if (BuildConfig.DEBUG) 100000 + BuildConfig.DEVELOPER_BUILD_NUMBER else BuildConfig.VERSION_CODE
-        root.addView(headerRow("Настройки", "Сеть, обслуживание, источники обновлений • v${BuildConfig.VERSION_NAME} ($shownVersionCode)"))
+        val headerVersionCode = if (BuildConfig.DEBUG) 100000 + BuildConfig.DEVELOPER_BUILD_NUMBER else BuildConfig.VERSION_CODE
+        root.addView(headerRow("Настройки", "Сеть, обслуживание, источники обновлений • v${BuildConfig.VERSION_NAME} ($headerVersionCode)"))
         val (scroll, content) = scrollColumn()
         root.addView(scroll)
 
@@ -238,7 +238,7 @@ class SettingsScreen(activity: MainActivity) : BaseScreen(activity) {
 
         apkUrlRow = rowCard(
             "Манифест обновления APK (URL)", "",
-            "По умолчанию используется GitHub Releases проекта Zapret TV. Можно задать собственный JSON или GitHub Releases API URL. Очистите поле, чтобы отключить самообновление APK.",
+            "Developer проверяет только prerelease-сборки dev-*, Stable — обычный релиз. Старый сохранённый адрес Stable в Developer автоматически переключается на Developer-канал. Можно задать собственный HTTPS JSON/API URL; пустое поле отключает самообновление.",
             11f
         ) { editUrl("URL манифеста APK", apkUrlRow, "", isApkManifest = true) }
         apkUrlValue = valueViewOf(apkUrlRow)
