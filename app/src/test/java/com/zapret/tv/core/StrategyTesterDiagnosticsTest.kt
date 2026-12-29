@@ -36,6 +36,22 @@ class StrategyTesterDiagnosticsTest {
     }
 
     @Test
+    fun perTargetDiagnosticsDistinguishReachableHttpErrorsFromTransportFailures() {
+        assertEquals("1:ok", formatProbeTargetOutcome(1, true, 204, "", "pass"))
+        assertEquals("2:http_404", formatProbeTargetOutcome(2, false, 404, "http_status", "http_error"))
+        assertEquals("3:connect_timeout", formatProbeTargetOutcome(3, false, null, "connect_timeout", "network_error"))
+        assertEquals("4:tls", formatProbeTargetOutcome(4, false, null, "tls", "network_error"))
+    }
+
+    @Test
+    fun probeSchemeDiagnosticsDoNotLeakTargetHostnames() {
+        assertEquals("https", probeTargetScheme("https://www.youtube.com/generate_204"))
+        assertEquals("https", probeTargetScheme("youtube.com"))
+        assertEquals("http", probeTargetScheme("192.0.2.1"))
+        assertEquals("http", probeTargetScheme("http://192.0.2.1/"))
+    }
+
+    @Test
     fun classifiesDnsFailureWithoutUsingExceptionMessage() {
         assertEquals("dns", classifyProbeFailure(UnknownHostException("private.example"), "connect"))
     }
