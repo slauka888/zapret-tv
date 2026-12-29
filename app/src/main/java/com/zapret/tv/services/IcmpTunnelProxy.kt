@@ -26,6 +26,7 @@ class IcmpTunnelProxy(
     private val tunPfd: ParcelFileDescriptor,
     private val config: String,
     private val ipv6Enabled: Boolean,
+    private val blockQuic: Boolean,
     private val onExit: (Int) -> Unit
 ) {
     companion object {
@@ -139,7 +140,7 @@ class IcmpTunnelProxy(
                         flushMetrics()
                         continue
                     }
-                    if (Ipv6IcmpInterceptor.udpDestinationPort(buf, len) == 443) {
+                    if (blockQuic && Ipv6IcmpInterceptor.udpDestinationPort(buf, len) == 443) {
                         quic6Blocked.incrementAndGet()
                         Ipv6IcmpInterceptor.sendUnreachable(buf, len, tunOut, code = 4)
                         flushMetrics()
@@ -200,7 +201,7 @@ class IcmpTunnelProxy(
                             }
 
                             // QUIC (UDP:443) -> ICMP Port Unreachable.
-                            if (dstPort == 443) {
+                            if (blockQuic && dstPort == 443) {
                                 QuicIcmpInterceptor.intercept(buf, len, tunOut)
                                 quic4Blocked.incrementAndGet()
                                 flushMetrics()
