@@ -2,6 +2,8 @@
 
 Автономный DPI-обход для Android TV: локальный SOCKS5-прокси **ByeDPI** внутри **VpnService** (без root), стратегии и списки в стиле [Flowseal/zapret-discord-youtube](https://github.com/Flowseal/zapret-discord-youtube), автоподбор рабочей стратегии, живой анализатор трафика и самообновление.
 
+> **Для новой сессии разработки:** сначала прочитайте [`AGENTS.md`](AGENTS.md), затем [`docs/PROJECT_HANDOFF.md`](docs/PROJECT_HANDOFF.md). В этих файлах обязательные правила работы, текущее состояние веток/CI и известные незакрытые проблемы.
+
 - Пакет: `com.zapret.tv` • Приложение: **Zapret TV**
 - `minSdk 24` (Android 7.0) • `targetSdk 34` • `compileSdk 35`
 - ABI: `arm64-v8a`, `armeabi-v7a`, `x86_64`
