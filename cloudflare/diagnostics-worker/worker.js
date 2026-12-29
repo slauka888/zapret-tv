@@ -29,6 +29,19 @@ async function sha256Hex(value) {
   return hex(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)));
 }
 
+async function keyedHashHex(value, secret) {
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"]
+  );
+  return hex(new Uint8Array(await crypto.subtle.sign(
+    "HMAC", key, new TextEncoder().encode(value)
+  )));
+}
+
 function fromBase64Url(value) {
   if (!/^[A-Za-z0-9_-]+$/.test(value)) throw new Error("invalid base64url");
   const padded = value.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - value.length % 4) % 4);
@@ -380,7 +393,8 @@ export default {
       return jsonResponse({ ok: false, error: "not_found" }, 404);
     }
     const ip = request.headers.get("CF-Connecting-IP") || "unknown";
-    const ipHash = await sha256Hex(ip);
+    const rateKey = env.GITHUB_TOKEN || env.PAIRING_CODE || "not-configured";
+    const ipHash = await keyedHashHex(ip, rateKey);
     const headers = new Headers(request.headers);
     headers.set("X-Client-IP-Hash", ipHash);
     const forwarded = new Request("https://registry" + url.pathname, {

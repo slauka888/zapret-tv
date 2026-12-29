@@ -184,3 +184,22 @@ test("limits distributed pairing attempts with a global window", async () => {
   assert.equal(blocked.status, 429);
   assert.equal((await blocked.json()).error, "pairing_rate_limited");
 });
+
+test("rejects oversized request bodies even when Content-Length is absent", async () => {
+  const registry = makeRegistry({
+    GITHUB_TOKEN: "unit-test-token"
+  });
+  const oversizedPair = await registry.fetch(new Request("https://registry/v1/pair", {
+    method: "POST",
+    headers: { "content-type": "application/json", "X-Client-IP-Hash": "test-ip" },
+    body: JSON.stringify({ code: "123456789012", publicKey: "A".repeat(5000) })
+  }));
+  assert.equal(oversizedPair.status, 413);
+
+  const oversizedReport = await registry.fetch(new Request("https://registry/v1/upload", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: "x".repeat(64 * 1024 + 1)
+  }));
+  assert.equal(oversizedReport.status, 413);
+});

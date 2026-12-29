@@ -75,24 +75,23 @@ internal object DiagnosticsDialog {
             false
         )
         Thread({
-            val receipt = try {
+            val result = try {
                 val report = DiagnosticReport.full(activity.applicationContext)
-                if (pairingCode == null) uploader.upload(report)
-                else uploader.pairAndUpload(pairingCode, report)
+                val receipt = if (pairingCode == null) uploader.upload(report)
+                    else uploader.pairAndUpload(pairingCode, report)
+                Pair(receipt, null)
             } catch (t: Throwable) {
-                activity.runOnUiThread {
-                    try { progress.dismiss() } catch (_: Throwable) {}
-                    if (!activity.isFinishing && !activity.isDestroyed) {
-                        val message = (t as? DiagnosticsUploader.UploadException)?.userMessage
-                            ?: "Не удалось связаться с сервером. Проверьте подключение и повторите попытку."
-                        showFailure(activity, message)
-                    }
-                }
-                return@Thread
+                val message = (t as? DiagnosticsUploader.UploadException)?.userMessage
+                    ?: "Не удалось связаться с сервером. Проверьте подключение и повторите попытку."
+                Pair(null, message)
             }
             activity.runOnUiThread {
                 try { progress.dismiss() } catch (_: Throwable) {}
-                if (!activity.isFinishing && !activity.isDestroyed) showSuccess(activity, receipt)
+                if (!activity.isFinishing && !activity.isDestroyed) {
+                    val receipt = result.first
+                    if (receipt != null) showSuccess(activity, receipt)
+                    else showFailure(activity, result.second ?: "Не удалось отправить отчёт. Повторите попытку.")
+                }
             }
         }, "zapret-diagnostics-upload").start()
     }
