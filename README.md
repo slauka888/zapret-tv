@@ -116,7 +116,7 @@ dist/                           zapret-tv-1.1.0.apk, update.json.example, icon-5
 
 ### Манифест APK
 
-Укажите в Настройках (или на экране «Обновления») URL манифеста. Поддерживаются два формата.
+По умолчанию используется GitHub Releases API этого проекта: `https://api.github.com/repos/slauka888/zapret-tv/releases/latest`. URL не нужно вводить вручную. Источник можно изменить в Настройках или на экране «Обновления»; пользовательский источник должен быть HTTPS, пустое поле отключает проверку APK.
 
 **Собственный JSON:**
 
@@ -131,7 +131,7 @@ dist/                           zapret-tv-1.1.0.apk, update.json.example, icon-5
 
 Обновление предлагается, если `versionCode` больше установленного (или `versionName` новее при равном коде).
 
-**GitHub Releases API:** `https://api.github.com/repos/<owner>/<repo>/releases/latest` — берётся первый `.apk` из `assets[].browser_download_url`, `tag_name` как версия, `body` как описание.
+**GitHub Releases API:** `https://api.github.com/repos/<owner>/<repo>/releases/latest` — берётся первый `.apk` из `assets[].browser_download_url`, `tag_name` как версия, `body` как описание и `assets[].digest` как SHA-256. APK скачивается только по HTTPS; при отсутствии SHA-256 обновление отклоняется.
 
 Сгенерировать манифест для уже собранного APK:
 
@@ -139,7 +139,7 @@ dist/                           zapret-tv-1.1.0.apk, update.json.example, icon-5
 python tools/make_manifest.py --apk dist\zapret-tv-1.1.0.apk --url https://example.com/zapret-tv-1.1.0.apk --notes "Что нового"
 ```
 
-Загрузка идёт в `filesDir/updates/update.apk` (проверяется заголовок `PK` и минимальный размер), затем открывается системный установщик через `ApkFileProvider` (`content://com.zapret.tv.apkprovider/update.apk`). Установку пользователь подтверждает сам. Для работы автообновления новая версия должна быть подписана тем же ключом.
+Кнопка «Проверить и обновить» проверяет последний релиз, скачивает APK, проверяет заголовок `PK`, размер и SHA-256, затем открывает системный установщик через `ApkFileProvider` (`content://com.zapret.tv.apkprovider/update.apk`). Пользователь подтверждает установку в Android. Для работы обновления новая версия должна быть подписана тем же ключом.
 
 ## Автообслуживание
 
