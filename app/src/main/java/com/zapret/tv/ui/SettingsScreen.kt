@@ -21,6 +21,7 @@ import java.net.InetAddress
 import java.net.NetworkInterface
 import java.net.SocketException
 import java.util.Enumeration
+import java.util.concurrent.atomic.AtomicBoolean
 
 class SettingsScreen(activity: MainActivity) : BaseScreen(activity) {
     override val id = ScreenId.SETTINGS
@@ -183,8 +184,8 @@ class SettingsScreen(activity: MainActivity) : BaseScreen(activity) {
         Log.d("ZapretTV", "SettingsScreen: built SMARTTUBЕ section")
         smartTubeRow = rowCard(
             "SmartTube — YouTube через SOCKS5",
-            lanIpPort(),
-            "Укажите в SmartTube SOCKS5-прокси: " + lanIpPort() + ". Затем нажмите, чтобы запустить SmartTube.",
+            smartTubeProxyAddress(),
+            "Укажите в SmartTube SOCKS5-прокси: " + smartTubeProxyAddress() + ". Затем нажмите, чтобы запустить SmartTube.",
             11.5f
         ) { launchSmartTube() }
         content.addView(smartTubeRow)
@@ -250,8 +251,8 @@ class SettingsScreen(activity: MainActivity) : BaseScreen(activity) {
                     "Движок обхода: ByeDPI (лицензия MIT) + hev-socks5-tunnel (GPL-3.0)\n" +
                     "ABI: arm64-v8a, armeabi-v7a, x86_64 • minSdk 24, targetSdk 34\n" +
                     "Списки доменов: Flowseal/zapret-discord-youtube\n" +
-                    "Набор стратегий и цели тестов: ByeDPIAndroid (GPL-3.0)\n" +
-                    "Архитектура VPN-туннеля вдохновлена ByeDPIAndroid",
+                    "Набор стратегий и цели тестов: ByeByeDPI (GPL-3.0)\n" +
+                    "Архитектура VPN-туннеля вдохновлена ByeByeDPI",
             11.5f, Pal.MUTED
         ).apply {
             setMargins(0, activity.dp(7), 0, 0)
@@ -441,76 +442,67 @@ class SettingsScreen(activity: MainActivity) : BaseScreen(activity) {
     }
 
     private var smartTubeProgress: ProgressDialog? = null
+    private var smartTubeDownloadCancel: AtomicBoolean? = null
 
     private fun downloadSmartTubeApk() {
         val p = AppController.prefs
+        if (smartTubeProgress != null) return
         if (p.proxyMode && AppController.proxyState != AppController.ProxyState.RUNNING) {
             AppController.toast("Прокси не запущен. Включите обход на главном экране, затем попробуйте снова.")
             return
         }
+        val cancelled = AtomicBoolean(false)
+        smartTubeDownloadCancel = cancelled
         smartTubeProgress = ProgressDialog(activity).apply {
             setTitle("Скачивание SmartTube")
-            setMessage("Получаю ссылку на GitHub…")
+            setMessage("Получаю проверенную ссылку на GitHub…")
             setProgressStyle(ProgressDialog.STYLE_HORIZONTAL)
             setMax(100)
             setProgress(0)
-            setCancelable(true)
+            setCancelable(false)
             setCanceledOnTouchOutside(false)
-            setButton(ProgressDialog.BUTTON_NEGATIVE, "Отмена") { _, _ ->
-                cancelSmartTubeDownload()
-            }
+            setButton(ProgressDialog.BUTTON_NEGATIVE, "Отмена") { _, _ -> cancelSmartTubeDownload() }
             show()
         }
-        var cancelled = false
         val thread = Thread({
             try {
-                Log.d("ZapretTV", "SmartTube download started. proxyMode=${p.proxyMode}, proxyState=${AppController.proxyState}")
-                activity.runOnUiThread {
-                    smartTubeProgress?.setMessage("Получаю ссылку на GitHub…")
-                }
-                val url = AppController.updates.fetchSmartTubeApkUrl()
-                if (url == null || cancelled) {
+                val info = AppController.updates.fetchSmartTubeApkInfo()
+                if (info == null || cancelled.get()) {
                     activity.runOnUiThread {
                         smartTubeProgress?.dismiss()
                         smartTubeProgress = null
-                        Log.d("ZapretTV", "SmartTube: fetch URL returned null")
-                        AppController.toast("Не удалось получить ссылку со SmartTube. Проверьте интернет и попробуйте снова.")
+                        smartTubeDownloadCancel = null
+                        if (!cancelled.get()) AppController.toast("Не удалось получить подходящий APK с SHA-256 для SmartTube.")
                     }
                     return@Thread
                 }
-                Log.d("ZapretTV", "SmartTube: URL=$url")
-                activity.runOnUiThread {
-                    smartTubeProgress?.setMessage("Скачиваю SmartTube APK…")
-                }
-                val file = AppController.updates.downloadSmartTubeApk(url, cancelled = { cancelled }) { pct, msg ->
+                Log.d("ZapretTV", "SmartTube: selected asset " + info.name)
+                activity.runOnUiThread { smartTubeProgress?.setMessage("Скачиваю " + info.name + "…") }
+                val file = AppController.updates.downloadSmartTubeApk(info, cancelled = { cancelled.get() }) { pct, msg ->
                     activity.runOnUiThread {
-                        if (pct >= 0) {
-                            smartTubeProgress?.setProgress(pct)
-                            smartTubeProgress?.setMessage(msg)
-                        } else {
-                            smartTubeProgress?.setMessage(msg)
-                        }
+                        if (pct >= 0) smartTubeProgress?.setProgress(pct)
+                        smartTubeProgress?.setMessage(msg)
                     }
                 }
                 activity.runOnUiThread {
                     smartTubeProgress?.dismiss()
                     smartTubeProgress = null
-                    if (!cancelled && file != null && file.exists()) {
-                        Log.d("ZapretTV", "SmartTube: downloaded ${file.length()} bytes")
-                        AppController.toast("SmartTube APK скачан (${(file.length() / 1024 / 1024)} МБ). Открываю установщик…")
+                    smartTubeDownloadCancel = null
+                    if (!cancelled.get() && file != null && file.exists()) {
+                        AppController.toast("SmartTube APK проверен по SHA-256. Открываю установщик…")
                         activity.installSmartTubeApk()
-                    } else if (!cancelled) {
+                    } else if (!cancelled.get()) {
                         val err = AppController.updates.downloadError
-                        Log.e("ZapretTV", "SmartTube download failed: $err")
-                        AppController.toast("Не удалось скачать SmartTube: ${err ?: "ошибка"}. Попробуйте снова.")
+                        AppController.toast("Не удалось скачать SmartTube: " + (err ?: "ошибка") + ". Попробуйте снова.")
                     }
                 }
             } catch (e: Exception) {
-                Log.e("ZapretTV", "SmartTube download thread crashed: ${e.message}", e)
+                Log.e("ZapretTV", "SmartTube download failed", e)
                 activity.runOnUiThread {
                     smartTubeProgress?.dismiss()
                     smartTubeProgress = null
-                    AppController.toast("Ошибка скачивания SmartTube: ${e.message}")
+                    smartTubeDownloadCancel = null
+                    if (!cancelled.get()) AppController.toast("Ошибка скачивания SmartTube: " + e.message)
                 }
             }
         }, "zapret-smarttube-download")
@@ -519,9 +511,9 @@ class SettingsScreen(activity: MainActivity) : BaseScreen(activity) {
     }
 
     private fun cancelSmartTubeDownload() {
+        smartTubeDownloadCancel?.set(true)
         smartTubeProgress?.setMessage("Отмена загрузки…")
     }
-
     private fun openSmartTubeReleasePage() {
         val uri = Uri.parse("https://github.com/yuliskov/SmartTubeNext/releases/latest")
         val intent = Intent(Intent.ACTION_VIEW, uri)
@@ -627,14 +619,25 @@ class SettingsScreen(activity: MainActivity) : BaseScreen(activity) {
         proxyValue.setTextColor(if (p.proxyMode || p.proxyOnly) Pal.ACCENT else Pal.MUTED)
 
         val smtInstalled = activity.packageManager.getLaunchIntentForPackage("com.teamsmart.videomanager.tv") != null
-        smartTubeValue.text = if (smtInstalled) "Установлен • ${lanIpPort()}" else "Не установлен • ${lanIpPort()}"
+        val smartTubeAddress = smartTubeProxyAddress()
+        smartTubeValue.text = if (smtInstalled) "Установлен • " + smartTubeAddress else "Не установлен • " + smartTubeAddress
         smartTubeValue.setTextColor(if (smtInstalled) Pal.ACCENT else Pal.MUTED)
 
         quicValue.text = if (p.blockQuic) "ВКЛ" else "ВЫКЛ"
         quicValue.setTextColor(if (p.blockQuic) Pal.ACCENT else Pal.MUTED)
     }
 
-    /** Локальный LAN-IP + порт прокси для отображения в настройках. */
+    /** Address for SmartTube on this same TV; LAN address is only for the explicit shared-proxy mode. */
+    private fun smartTubeProxyAddress(): String {
+        val p = AppController.prefs
+        return when {
+            p.proxyMode -> "127.0.0.1:" + p.proxyPort
+            !p.proxyOnly -> "127.0.0.1:" + ZapretVpnService.PROXY_PORT
+            else -> lanIpPort()
+        }
+    }
+
+    /** LAN-IP + port is only needed when the proxy is bound on all interfaces. */
     private fun lanIpPort(): String {
         val port = ZapretVpnService.PROXY_PORT
         return try {
