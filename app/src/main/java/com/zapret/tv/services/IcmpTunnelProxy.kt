@@ -240,7 +240,7 @@ class IcmpTunnelProxy(
 
                 // Все остальные пакеты -> hev
                 try {
-                    hevOut.write(buf, 0, len)
+                    synchronized(hevOut) { hevOut.write(buf, 0, len) }
                     packetsForwarded.incrementAndGet()
                     flushMetrics()
                 } catch (e: Exception) {
