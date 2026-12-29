@@ -14,15 +14,15 @@
 |---|---|
 | **Главная** | Большая карточка включения/выключения VPN, статус, 4 счётчика (стратегия, сервисы, соединения, блокировки), переходы на все экраны |
 | **Сервисы** | Встроенные сервисы-селекторы (YouTube, Discord, Telegram, Google, Cloudflare, соцсети, общий) + свои сервисы (домены/IP). Влияют на приоритет, цели автотеста и теги трафика |
-| **Стратегии** | 69 стратегий ByeDPI (64 из ByeDPIAndroid + 5 комьюнити-наборов из byedpi#432, подбор под YouTube), автотест по целям выбранных сервисов, оценки по каждой стратегии, ручной выбор, лучшая выбирается и применяется автоматически |
+| **Стратегии** | 72 стратегии ByeDPI (64 из ByeByeDPI + 5 комьюнити-наборов из byedpi#432, подбор под YouTube), автотест по целям выбранных сервисов, оценки по каждой стратегии, ручной выбор, лучшая выбирается и применяется автоматически |
 | **Анализ трафика** | 6 счётчиков, живой журнал соединений (хост, IP, порт, протокол, сервис, статус, трафик, длительность). Статусы: `OK`, `DPI → ОБХОД`, `БЛОКИРОВКА DPI`, `ОШИБКА СЕТИ`, `ПРЕРВАНО`, `АКТИВНО`. По OK — подробности и кнопка запуска автотеста |
-| **Обновления** | Проверка и загрузка списков Flowseal, стратегий и целей автотеста ByeDPIAndroid, проверка манифеста APK, загрузка и установка нового APK |
+| **Обновления** | Проверка и загрузка списков Flowseal, стратегий и целей автотеста ByeByeDPI, проверка манифеста APK, загрузка и установка нового APK |
 | **Настройки** | DNS, IPv6 в туннеле, автозапуск при загрузке ТВ, автообновление, плановый автотест, таймаут проверки, URL источников, сброс результатов автотеста |
 
 ### Как работает обход
 
 1. `VpnService` поднимает TUN-интерфейс (`10.10.10.10/32`, маршрут `0.0.0.0/0`, при желании IPv6 `fd00::1/128` + `::/0`), DNS по умолчанию `1.1.1.1`, сам пакет приложения исключён из VPN.
-2. `hev-socks5-tunnel` (нативный, из ByeDPIAndroid) гонит IP-пакеты из TUN в локальный SOCKS5 `127.0.0.1:1080`.
+2. `hev-socks5-tunnel` (нативный, из ByeByeDPI) гонит IP-пакеты из TUN в локальный SOCKS5 `127.0.0.1:1080`.
 3. `libzapret.so` — ByeDPI с патченной телеметрией: принимает SOCKS5-соединения и применяет выбранную стратегию (фрагментация TLS/HTTP, фейки, десинк и т.д.), обходя DPI.
 4. Телеметрия из нативного кода идёт по pipe в Kotlin (`TrafficStore`): новые соединения, SNI-хост, состояние, DPI-детект (редирект / TLS-ошибка / таймаут / ошибка соединения), байты и длительность.
 
@@ -87,7 +87,7 @@ app/src/main/
     zapret_jni.c                JNI-мост, снимок/восстановление параметров ByeDPI, остановка
     telemetry.c/.h              неблокирующая запись JSON-событий в pipe
     byedpi/                     исходники hufrea/byedpi (MIT) + hooks телеметрии
-  jniLibs/<abi>/libhev-socks5-tunnel.so   пребилт из ByeDPIAndroid (3 ABI)
+  jniLibs/<abi>/libhev-socks5-tunnel.so   пребилт из ByeByeDPI (3 ABI)
   assets/                       strategies.json, lists/, sites/
 app/src/test/                   AppSmokeTest.kt (Robolectric, 11 сценариев)
 signing/                        zapret-release.jks + keystore.properties
@@ -107,8 +107,8 @@ dist/                           zapret-tv-1.1.0.apk, update.json.example, icon-5
 | Что | URL |
 |---|---|
 | Списки доменов | `https://raw.githubusercontent.com/Flowseal/zapret-discord-youtube/main/lists/` (`list-google.txt`, `list-general.txt`, `list-exclude.txt`, `ipset-exclude.txt`) |
-| Стратегии | `https://raw.githubusercontent.com/romanvht/ByeDPIAndroid/master/app/src/main/assets/proxytest_strategies.list` |
-| Цели автотеста | `https://raw.githubusercontent.com/romanvht/ByeDPIAndroid/master/app/src/main/assets/` (`proxytest_<name>.sites`) |
+| Стратегии | `https://raw.githubusercontent.com/romanvht/ByeByeDPI/master/app/src/main/assets/proxytest_strategies.list` |
+| Цели автотеста | `https://raw.githubusercontent.com/romanvht/ByeByeDPI/master/app/src/main/assets/` (`proxytest_<name>.sites`) |
 
 Всё скачанное кладётся в `filesDir/` и используется вместо встроенных ассетов; при ошибке сети остаются прежние данные. URL можно переопределить в Настройках.
 
@@ -164,8 +164,8 @@ TON:           <адрес>
 ## Лицензии и благодарности
 
 - [hufrea/byedpi](https://github.com/hufrea/byedpi) — MIT (исходники в `app/src/main/cpp/byedpi/` с добавленной телеметрией).
-- [hev-socks5-tunnel](https://github.com/heiher/hev-socks5-tunnel) — GPL-3.0 (пребилт `libhev-socks5-tunnel.so` из APK ByeDPIAndroid).
-- [romanvht/ByeDPIAndroid](https://github.com/romanvht/ByeDPIAndroid) — GPL-3.0: архитектура VPN-туннеля, набор стратегий, цели автотеста, пребилт hev-socks5-tunnel.
+- [hev-socks5-tunnel](https://github.com/heiher/hev-socks5-tunnel) — GPL-3.0 (пребилт `libhev-socks5-tunnel.so` из APK ByeByeDPI).
+- [romanvht/ByeByeDPI](https://github.com/romanvht/ByeByeDPI) — GPL-3.0: архитектура VPN-туннеля, набор стратегий, цели автотеста, пребилт hev-socks5-tunnel.
 - [Flowseal/zapret-discord-youtube](https://github.com/Flowseal/zapret-discord-youtube) — списки доменов и идея стратегий.
 
 Учитывайте GPL-3.0 при распространении бинарников (в частности `libhev-socks5-tunnel.so`).
