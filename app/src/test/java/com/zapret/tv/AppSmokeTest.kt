@@ -387,7 +387,12 @@ class AppSmokeTest {
         idle()
         var texts = allTexts(container.getChildAt(0))
         assertTrue(texts.any { it.contains(BuildConfig.VERSION_NAME) })
-        assertTrue(texts.any { it == "GitHub Releases • по умолчанию" })
+        val expectedChannelLabel = if (BuildConfig.DEBUG) {
+            "GitHub Developer • по умолчанию"
+        } else {
+            "GitHub Releases • по умолчанию"
+        }
+        assertTrue(texts.any { it == expectedChannelLabel })
 
         activity.navigate(ScreenId.SETTINGS)
         idle()
@@ -681,15 +686,21 @@ class AppSmokeTest {
         // A first install with no saved override should use the built-in channel.
         activity.getSharedPreferences("zapret_tv", 0).edit()
             .remove("apk_manifest_url").commit()
-        assertEquals(Prefs.DEFAULT_APK_MANIFEST_URL, AppController.prefs.apkManifestUrl)
+        val expectedDefaultManifest = if (BuildConfig.DEBUG) {
+            Prefs.DEFAULT_DEVELOPER_APK_MANIFEST_URL
+        } else {
+            Prefs.DEFAULT_APK_MANIFEST_URL
+        }
+        assertEquals(expectedDefaultManifest, AppController.prefs.apkManifestUrl)
         assertTrue(AppController.prefs.usesDefaultApkManifestUrl)
         val container = contentContainer(activity)
         activity.navigate(ScreenId.UPDATES)
         idle()
         val root = container.getChildAt(0)
 
-        // New installations show the built-in GitHub Releases channel.
-        assertTrue(allTexts(root).any { it.contains("GitHub Releases") })
+        // Stable and Developer builds must show their own built-in update channel.
+        val expectedChannelName = if (BuildConfig.DEBUG) "GitHub Developer Builds" else "GitHub Releases"
+        assertTrue(allTexts(root).any { it.contains(expectedChannelName) })
         assertTrue(allTexts(root).contains("Проверить и обновить"))
 
         // Validation rejects non-http URLs without losing the default channel.
@@ -702,7 +713,7 @@ class AppSmokeTest {
         clickText(decor, "Сохранить")
         idle(250)
         assertTrue(isDialogActive())
-        assertEquals(Prefs.DEFAULT_APK_MANIFEST_URL, AppController.prefs.apkManifestUrl)
+        assertEquals(expectedDefaultManifest, AppController.prefs.apkManifestUrl)
         assertTrue(allTexts(decor).any { it.contains("HTTPS") })
 
         edit.setText("https://example.com/update.json")
