@@ -53,8 +53,5 @@ Thumbs.db
 # Reference snapshots of external projects (separate git repos, not committed here)
 _ref/
 
-# Локальный план развития, не коммитить на GitHub
-ROADMAP.md
-
 # libbox (large binary)
 app/libs/libbox*.aar
