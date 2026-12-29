@@ -153,15 +153,18 @@ class Manager(tk.Tk):
                 if kind == "status":
                     self.status.set(value)
                 elif kind == "devices":
+                    previous_serial = self.selected_serial()
                     self.devices = value
                     labels = [f"{label}  [{serial}]" for serial, label in value.items()]
                     self.device_box["values"] = labels
                     if labels:
-                        self.device_box.current(0)
+                        serials = list(value.keys())
+                        self.device_box.current(serials.index(previous_serial) if previous_serial in value else 0)
                         self.on_select()
                     else:
                         self.selected.set("")
                         self.device_info.config(text="Устройства не найдены")
+                        self.logs_btn.config(state="disabled")
         except queue.Empty:
             pass
         self.after(120, self.process_events)
@@ -169,17 +172,25 @@ class Manager(tk.Tk):
     def refresh_adb_devices(self):
         def worker():
             try:
-                result = run_adb(["devices", "-l"], timeout=12)
-                found = {}
-                for line in result.stdout.decode("utf-8", "replace").splitlines()[1:]:
-                    parts = line.split()
-                    if len(parts) >= 2 and parts[1] == "device":
-                        serial = parts[0]
-                        found[serial] = "Android TV / ADB"
-                self.post(f"Подключено устройств: {len(found)}")
+                ensure_adb_server()
+                states = read_adb_devices()
+                found = {
+                    serial: (f"Android TV / USB {serial}" if ":" not in serial else f"Android TV по сети {serial}")
+                    for serial, state in states.items() if state == "device"
+                }
                 self.events.put(("devices", found))
+                unauthorized = [s for s, state in states.items() if state == "unauthorized"]
+                offline = [s for s, state in states.items() if state == "offline"]
+                if found:
+                    self.post(f"ADB готов. Доступно устройств: {len(found)}.")
+                elif unauthorized:
+                    self.post("Телевизор найден, но ожидает подтверждения RSA. Разрешите подключение на экране ТВ и нажмите «Обновить список».")
+                elif offline:
+                    self.post("ADB видит телевизор, но соединение зависло в состоянии offline. Нажмите «Найти телевизор» для переподключения.")
+                else:
+                    self.post("ADB запущен. Активных устройств пока нет. Нажмите «Найти телевизор».")
             except Exception as exc:
-                self.post(f"Не удалось запустить ADB: {exc}. Проверьте комплект platform-tools.")
+                self.post(f"Не удалось обновить ADB: {exc}. Проверьте комплект platform-tools.")
         threading.Thread(target=worker, daemon=True).start()
 
     def find_devices(self):
