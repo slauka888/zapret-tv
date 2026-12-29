@@ -314,6 +314,50 @@ class Manager(tk.Tk):
         label = self.selected.get()
         return label.rsplit("[", 1)[-1].rstrip("]") if "[" in label else None
 
+    def ensure_transport(self, serial):
+        ensure_adb_server()
+        states = read_adb_devices()
+        if states.get(serial) == "device":
+            return
+
+        if ":" not in serial:
+            state = states.get(serial, "отсутствует")
+            raise RuntimeError(
+                f"USB-устройство {serial} сейчас недоступно (состояние: {state}). "
+                "Переподключите USB или нажмите «Обновить список»."
+            )
+
+        if states.get(serial) == "offline":
+            run_adb(["disconnect", serial], timeout=8)
+
+        connect = run_adb(["connect", serial], timeout=15)
+        detail = (connect.stdout + connect.stderr).decode("utf-8", "replace").strip()
+        self.post(f"Восстанавливаю ADB-соединение с {serial}…")
+
+        deadline = time.monotonic() + 15.0
+        state = None
+        while time.monotonic() < deadline:
+            states = read_adb_devices()
+            state = states.get(serial)
+            if state == "device":
+                return
+            time.sleep(0.5)
+
+        if state == "unauthorized":
+            raise RuntimeError(
+                f"Телевизор {serial} ждёт подтверждения RSA. "
+                "Разрешите подключение на экране ТВ и повторите получение архива."
+            )
+        if state == "offline":
+            raise RuntimeError(
+                f"Телевизор {serial} найден, но ADB остаётся offline. "
+                "Проверьте ADB-отладку по сети на телевизоре."
+            )
+        raise RuntimeError(
+            f"Не удалось восстановить ADB-соединение с {serial}. "
+            f"{detail or 'Устройство не появилось в списке ADB.'}"
+        )
+
     def download_logs(self):
         serial = self.selected_serial()
         if not serial:
@@ -324,6 +368,7 @@ class Manager(tk.Tk):
 
     def download_worker(self, serial):
         try:
+            self.ensure_transport(serial)
             pkg = None
             for candidate in PACKAGES:
                 check = run_adb(["-s", serial, "shell", "run-as", candidate, "ls", "cache/diagnostic-share"], timeout=15)
