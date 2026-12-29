@@ -79,7 +79,7 @@ class SettingsScreen(activity: MainActivity) : BaseScreen(activity) {
 
         ipv6Row = rowCard(
             "IPv6 в туннеле", "",
-            "Выдавать адрес fd00::1 и маршрут ::/0. Включайте, только если провайдер реально даёт IPv6 и нужны IPv6-ресурсы.",
+            "IPv6 всегда перехватывается VPN, чтобы не обходить фильтр. ВКЛ — передавать IPv6 через туннель; ВЫКЛ — отвечать ICMPv6 No Route и использовать IPv4.",
             11.5f
         ) {
             val p = AppController.prefs
