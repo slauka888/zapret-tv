@@ -117,6 +117,7 @@ class AppSmokeTest {
         assertEquals(12, flat.size)
         assertEquals(flat.size, flat.distinct().size)
         assertEquals(groups.size, groups.map { it.serviceId }.distinct().size)
+        assertTrue("Google keeps at least one test target when enabled", groups.any { it.serviceId == "google" })
     }
 
     @Test
