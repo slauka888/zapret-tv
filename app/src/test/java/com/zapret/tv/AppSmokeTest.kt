@@ -329,6 +329,7 @@ class AppSmokeTest {
         texts = allTexts(settingsRoot)
         assertTrue(texts.contains("1.1.1.1"))
         assertTrue(texts.contains("2200 мс"))
+        assertTrue("battery optimization state should be rendered", texts.contains("Не настроено"))
 
         val autoStart = findText(settingsRoot, "Автозапуск при включении ТВ")
         assertNotNull(autoStart)
