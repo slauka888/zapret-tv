@@ -2,17 +2,19 @@ name: Build APK
 
 on:
   push:
-    branches: [ master, main ]
+    branches: [ master, main, "work/**", "fix/**" ]
     tags: [ 'v*' ]
   pull_request:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v4
 
@@ -35,26 +37,39 @@ jobs:
       - name: Make gradlew executable
         run: chmod +x gradlew
 
+      - name: Prepare persistent Developer signing key
+        if: github.event_name == 'pull_request' || startsWith(github.ref, 'refs/heads/work/') || startsWith(github.ref, 'refs/heads/fix/')
+        shell: bash
+        run: |
+          set -euo pipefail
+          base64 --decode signing/developer-debug.keystore.base64 > signing/developer-debug.keystore
+          test -s signing/developer-debug.keystore
+
       - name: Unit tests (Robolectric)
         run: ./gradlew :app:testDebugUnitTest --console=plain
 
       - name: Lint
         run: ./gradlew :app:lintRelease --console=plain
 
-      - name: Build APK
-        shell: bash
-        run: |
-          if [[ "$GITHUB_EVENT_NAME" == "pull_request" ]]; then
-            ./gradlew :app:assembleDebug --console=plain
-          else
-            if [[ "$GITHUB_REF" == refs/tags/v* && ! -f signing/keystore.properties ]]; then
-              echo "::error::A signing/keystore.properties file is required for tagged releases."
-              exit 1
-            fi
-            ./gradlew :app:assembleRelease --console=plain
-          fi
+      - name: Build Developer APK
+        if: github.event_name == 'pull_request' || startsWith(github.ref, 'refs/heads/work/') || startsWith(github.ref, 'refs/heads/fix/')
+        run: ./gradlew :app:assembleDebug -PdeveloperBuildNumber=${{ github.run_number }} --console=plain
 
-      - name: Read version
+      - name: Build Stable APK
+        if: startsWith(github.ref, 'refs/heads/master') || startsWith(github.ref, 'refs/heads/main') || startsWith(github.ref, 'refs/tags/v')
+        run: ./gradlew :app:assembleRelease --console=plain
+
+      - name: Upload Developer APK
+        if: github.event_name == 'pull_request' || startsWith(github.ref, 'refs/heads/work/') || startsWith(github.ref, 'refs/heads/fix/')
+        uses: actions/upload-artifact@v4
+        with:
+          name: zapret-tv-developer-${{ github.sha }}
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Read Stable version
+        if: startsWith(github.ref, 'refs/tags/v')
         id: ver
         shell: bash
         run: |
@@ -65,31 +80,63 @@ jobs:
           echo "code=$code" >> "$GITHUB_OUTPUT"
           echo "name=$name" >> "$GITHUB_OUTPUT"
 
-      - name: Prepare dist
+      - name: Prepare Stable dist
+        if: startsWith(github.ref, 'refs/tags/v')
         shell: bash
         run: |
           mkdir -p dist
-          if [[ "$GITHUB_EVENT_NAME" == "pull_request" ]]; then
-            apk="dist/zapret-tv-${{ steps.ver.outputs.name }}-debug.apk"
-            cp app/build/outputs/apk/debug/app-debug.apk "$apk"
-          else
-            apk="dist/zapret-tv-${{ steps.ver.outputs.name }}.apk"
-            cp app/build/outputs/apk/release/app-release.apk "$apk"
-            python3 tools/make_manifest.py --apk "$apk" \
-              --url "https://github.com/${{ github.repository }}/releases/download/v${{ steps.ver.outputs.name }}/zapret-tv-${{ steps.ver.outputs.name }}.apk" \
-              --out dist/update.json
-          fi
+          apk="dist/zapret-tv-${{ steps.ver.outputs.name }}.apk"
+          cp app/build/outputs/apk/release/app-release.apk "$apk"
+          python3 tools/make_manifest.py --apk "$apk" \
+            --url "https://github.com/${{ github.repository }}/releases/download/${GITHUB_REF_NAME}/zapret-tv-${{ steps.ver.outputs.name }}.apk" \
+            --out dist/update.json
 
-      - name: Upload APK artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: zapret-tv-${{ steps.ver.outputs.name }}${{ github.event_name == 'pull_request' && '-debug' || '' }}
-          path: dist/*
-
-      - name: Attach APK to GitHub Release
+      - name: Attach Stable APK to GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           files: |
             dist/*.apk
             dist/update.json
+
+  publish-developer:
+    name: Publish Developer update channel
+    if: >-
+      needs.build.result == 'success' &&
+      github.ref == 'refs/heads/work/diagnostics-hardening' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download verified Developer APK
+        uses: actions/download-artifact@v4
+        with:
+          name: zapret-tv-developer-${{ github.sha }}
+          path: dist
+
+      - name: Prepare Developer release metadata
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          code=$((100000 + GITHUB_RUN_NUMBER))
+          name="1.1.0-dev.${GITHUB_RUN_NUMBER}"
+          mv dist/app-debug.apk dist/zapret-tv-developer.apk
+          sha256sum dist/zapret-tv-developer.apk
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+
+      - name: Publish prerelease for in-app Developer updates
+        uses: softprops/action-gh-release@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tag_name: dev-${{ steps.version.outputs.code }}
+          name: Zapret TV Developer ${{ steps.version.outputs.name }}
+          target_commitish: ${{ github.sha }}
+          prerelease: true
+          make_latest: false
+          generate_release_notes: true
+          files: dist/zapret-tv-developer.apk
