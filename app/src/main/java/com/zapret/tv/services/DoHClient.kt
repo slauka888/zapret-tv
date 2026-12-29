@@ -19,8 +19,9 @@ class DoHClient(
     private val dnsMediaType = "application/dns-message".toMediaType()
 
     private val client = OkHttpClient.Builder()
-        .connectTimeout(5, TimeUnit.SECONDS)
-        .readTimeout(5, TimeUnit.SECONDS)
+        .callTimeout(3500, TimeUnit.MILLISECONDS)
+        .connectTimeout(2500, TimeUnit.MILLISECONDS)
+        .readTimeout(2500, TimeUnit.MILLISECONDS)
         .apply {
             // Маршрутизация DoH через локальный ByeDPI SOCKS5 (обход блокировки DoH в РФ)
             if (socksProxyHost != null) {
