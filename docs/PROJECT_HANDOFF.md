@@ -24,11 +24,13 @@ Known test device: HARTENS HTY-55UHD06B-S2, Android 9, 32-bit ARM (`armeabi-v7a`
 
 - Active work branch: `work/diagnostics-hardening`.
 - Draft PR #3: https://github.com/slauka888/zapret-tv/pull/3
-- PR base / unchanged Stable master SHA at last check: `78d3e979e561085179e79c2b4717086809ef6722`.
-- Last functional-code head before restoring Developer updates: `9e618f9e7ac25c43493fe4e6eb5a739a47e900d4`. Current branch head must always be queried live; do not treat this documentation snapshot as the latest SHA.
-- Actions run #206 on the functional-code head: success (tests, lint, debug APK, artifact upload). Artifact: `zapret-tv-1.1.0-debug`, about 2.74 MB. This confirms compilation and artifact upload only; it does **not** confirm the installed Developer channel can update.
-- Documentation commits added `AGENTS.md` and this handoff. Actions run #207 for the documentation head was queued at last check; re-check before relying on its result.
-- PR #3 remains Draft and unmerged. Keep it that way until the user authorizes otherwise.
+- Stable `master` must remain unchanged; last confirmed protected SHA in prior handoff: `78d3e979e561085179e79c2b4717086809ef6722`. Re-query live before relying on it.
+- Current branch head at handoff edit: `5c7e5c28912bbcdf4f43a3e167220213b31932a6`.
+- Mandatory project docs are in place: root `AGENTS.md`, `docs/DEVELOPMENT_WORKFLOW.md`, `docs/DECISIONS.md`; README links to all required startup docs.
+- Latest push run: #234, in progress, SHA `5c7e5c28912bbcdf4f43a3e167220213b31932a6`: https://github.com/slauka888/zapret-tv/actions/runs/52588950758
+- Latest PR run: #235, in progress, same SHA: https://github.com/slauka888/zapret-tv/actions/runs/52588963778
+- CI is not yet a verified Developer update. Do not tell the user an in-app update exists until the newest push run for the current branch head succeeds and the Developer prerelease asset/digest are verified.
+- PR #3 remains Draft and unmerged. Do not merge or publish Stable without explicit approval.
 
 ## Developer update channel — restored, awaiting CI verification
 
@@ -39,7 +41,7 @@ The Developer self-update path was missing from the diagnostics-hardening branch
 - `Prefs` now selects the Developer GitHub Releases list (`/releases?per_page=20`) for debug builds and the Stable latest release for non-debug builds. A previously saved Stable default URL is migrated to the Developer feed on debug builds.
 - `UpdateManager` accepts the GitHub prerelease array, selects the newest non-draft `dev-*` prerelease, requires the `zapret-tv-developer.apk` asset and its GitHub SHA-256 digest, and compares against PackageManager's installed longVersionCode.
 - CI now builds/signs Developer APKs on work/fix branches and PRs, uploads the build artifact, then publishes a GitHub prerelease only for a successful push/workflow_dispatch on `work/diagnostics-hardening`. Stable publishing remains tag-only.
-- Latest Developer-channel workflow commit: `8d8c552b648db263ca8737cd5701f023060a2047`. CI now cancels superseded runs and the publish job independently checks the branch head before creating a prerelease. Several earlier verification runs were started while these changes were being committed; treat them as superseded. Verify the newest push run for the final handoff commit. Do not tell the user an in-app update exists until the push run completes, the prerelease `dev-<versionCode>` contains `zapret-tv-developer.apk`, and the release API exposes a valid SHA-256 digest.
+- CI cancels superseded runs and the publish job independently checks the branch head before creating a prerelease. Verify the newest push run for the current branch head. Do not tell the user an in-app update exists until the push run completes, the prerelease `dev-<versionCode>` contains `zapret-tv-developer.apk`, and the release API exposes a valid SHA-256 digest.
 - Expected next published Developer build will have version name `1.1.0-dev.<run number>` and versionCode `100000 + run number`; the exact run number must be read from the successful push run, not guessed.
 ## Build and verification
 
