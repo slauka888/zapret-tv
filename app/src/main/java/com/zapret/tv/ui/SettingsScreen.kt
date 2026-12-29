@@ -147,6 +147,15 @@ class SettingsScreen(activity: MainActivity) : BaseScreen(activity) {
         ) { confirmResetTests() }
         content.addView(resetRow)
 
+        // ------------------------------------------------------------ diagnostics
+        content.addView(sectionTitle("ДИАГНОСТИКА", top = 14, bottom = 8))
+        val diagnosticsRow = rowCard(
+            "Отправить диагностику", "QR + отчёт",
+            "Показывает QR-код краткого отчёта. Полный отчёт можно отправить через меню Android — выберите ChatGPT. IP-адреса, Wi-Fi имя и содержимое трафика не включаются.",
+            11.5f
+        ) { DiagnosticsDialog.show(activity) }
+        content.addView(diagnosticsRow)
+
         // ------------------------------------------------------------ energy
         content.addView(sectionTitle("ЭНЕРГИЯ", top = 14, bottom = 8))
         batteryRow = rowCard(
@@ -260,7 +269,7 @@ class SettingsScreen(activity: MainActivity) : BaseScreen(activity) {
         about.addView(divider(activity, 10, 8))
         about.addView(text(
             activity,
-            "Приложение не содержит рекламы, аналитики и не отправляет ваши данные. Соединения проходят через локальный туннель на самом устройстве. Используйте DPI-обход только для доступа к ресурсам, к которым у вас есть законный доступ.",
+            "Приложение не содержит рекламы и не отправляет диагностику автоматически. Отчёт формируется локально и передаётся только после вашего выбора в системном меню «Поделиться». В отчёт не включаются IP-адреса, имя Wi-Fi и содержимое трафика. Соединения проходят через локальный туннель на устройстве.",
             11f, Pal.DIM
         ).apply { setLineSpacing(0f, 1.18f) })
         content.addView(about)
