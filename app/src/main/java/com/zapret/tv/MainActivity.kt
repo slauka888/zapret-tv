@@ -40,6 +40,7 @@ class MainActivity : Activity(), AppController.Listener {
     private lateinit var container: FrameLayout
     private val stack = ArrayList<ScreenId>()
     private var screen: BaseScreen? = null
+    private var continueApkInstallOnResume = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -76,6 +77,14 @@ class MainActivity : Activity(), AppController.Listener {
         super.onResume()
         enterImmersive()
         screen?.refresh()
+        if (continueApkInstallOnResume) {
+            continueApkInstallOnResume = false
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && packageManager.canRequestPackageInstalls()) {
+                container.post { installApkUpdate() }
+            } else {
+                AppController.toast("Разрешите установку неизвестных приложений для Zapret TV, затем нажмите «Установить обновление»")
+            }
+        }
     }
 
     override fun onStop() {
@@ -274,13 +283,15 @@ class MainActivity : Activity(), AppController.Listener {
             return
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {
-            AppController.toast("Разрешите установку неизвестных приложений для Zapret TV и вернитесь")
+            continueApkInstallOnResume = true
+            AppController.toast("Один раз разрешите установку неизвестных приложений для Zapret TV")
             try {
                 startActivity(Intent(
                     Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                     Uri.parse("package:$packageName")
                 ))
             } catch (_: Throwable) {
+                continueApkInstallOnResume = false
                 try {
                     startActivity(Intent(Settings.ACTION_SECURITY_SETTINGS))
                 } catch (_: Throwable) {
