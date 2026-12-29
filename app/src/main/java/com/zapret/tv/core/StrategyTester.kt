@@ -273,8 +273,9 @@ class StrategyTester(
                 val failures = groupAttempts.filterNot { it.details.passed }
                 val failureCounts = failures.groupingBy { attempt ->
                     val p = attempt.details
-                    if (p.httpStatus != null) "http_" + p.httpStatus
-                    else p.failureKind.ifBlank { p.outcome }
+                    val kind = if (p.httpStatus != null) "http_" + p.httpStatus
+                        else p.failureKind.ifBlank { p.outcome }
+                    if (isYoutubeCdnDiagnosticTarget(attempt.target.url)) "cdn_" + kind else kind
                 }.eachCount().entries.sortedBy { it.key }
                     .joinToString(",") { it.key + ":" + it.value }
                     .ifBlank { "none" }
