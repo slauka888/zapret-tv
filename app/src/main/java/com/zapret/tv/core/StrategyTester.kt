@@ -72,6 +72,29 @@ internal fun qualifiesForStrategySelection(result: StrategyResult, requireYoutub
     return (result.serviceResults["youtube"]?.passed ?: 0) > 0
 }
 
+internal fun formatProbeTargetOutcome(
+    index: Int,
+    passed: Boolean,
+    httpStatus: Int?,
+    failureKind: String,
+    outcome: String
+): String {
+    val result = when {
+        passed -> "ok"
+        httpStatus != null -> "http_$httpStatus"
+        failureKind.isNotBlank() -> failureKind
+        else -> outcome.ifBlank { "failed" }
+    }
+    return "$index:$result"
+}
+
+internal fun probeTargetScheme(target: String): String = when {
+    target.startsWith("http://", ignoreCase = true) -> "http"
+    target.startsWith("https://", ignoreCase = true) -> "https"
+    ServiceRepository.looksLikeIp(target) -> "http"
+    else -> "https"
+}
+
 /**
  * Runs each enabled service's probe targets through a temporary local ByeDPI
  * SOCKS5 proxy. A failed first target never suppresses checks of the remaining targets.
@@ -242,6 +265,22 @@ class StrategyTester(
                     .joinToString(",") { it.key + ":" + it.value }
                 val failedTargets = failures.take(4).joinToString(",") { it.target.targetIndex.toString() }
                     .ifBlank { "none" }
+                // Keep diagnostics useful without exporting hostnames, IPs, or URLs.
+                // Target indices are stable within each service group and identify the
+                // exact probe (including YouTube generate_204 at index 1).
+                val targetOutcomes = groupAttempts.joinToString(",") { attempt ->
+                    formatProbeTargetOutcome(
+                        index = attempt.target.targetIndex,
+                        passed = attempt.details.passed,
+                        httpStatus = attempt.details.httpStatus,
+                        failureKind = attempt.details.failureKind,
+                        outcome = attempt.details.outcome
+                    )
+                }.ifBlank { "none" }
+                val protocolCounts = groupAttempts.groupingBy { probeTargetScheme(it.target.url) }
+                    .eachCount().entries.sortedBy { it.key }
+                    .joinToString(",") { it.key + ":" + it.value }
+                    .ifBlank { "none" }
                 val avgMs = groupAttempts.map { it.details.latencyMs }.average().toInt()
                 val maxMs = groupAttempts.maxOfOrNull { it.details.latencyMs } ?: 0
                 DiagnosticsLogger.event(
@@ -252,7 +291,8 @@ class StrategyTester(
                         ";total=" + groupAttempts.size +
                         ";failures=" + failureCounts +
                         ";failedTargetsSample=" + failedTargets +
-                        ";schemes=" + schemes +
+                        ";targetOutcomes=" + targetOutcomes +
+                        ";schemes=" + protocolCounts +
                         ";avgMs=" + avgMs +
                         ";maxMs=" + maxMs
                 )
