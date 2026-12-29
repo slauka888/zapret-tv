@@ -9,9 +9,11 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.TextView
 import com.zapret.tv.core.AppController
+import com.zapret.tv.core.isSuccessfulHttpProbe
 import com.zapret.tv.core.TrafficStore
 import com.zapret.tv.data.ServiceRepository
 import com.zapret.tv.data.StrategyRepository
+import com.zapret.tv.data.ServiceProbeSummary
 import com.zapret.tv.data.StrategyResult
 import com.zapret.tv.data.UpdateManager
 import com.zapret.tv.services.ZapretVpnService
@@ -86,6 +88,55 @@ class AppSmokeTest {
             cur = cur.parent as? View
         }
         return null
+    }
+
+    @Test
+    fun httpProbeAcceptanceRejectsHttpErrorsAndEmptyBodySuccesses() {
+        assertTrue(isSuccessfulHttpProbe(200, 128L, 128L))
+        assertTrue(isSuccessfulHttpProbe(204, 0L, 0L))
+        assertTrue(isSuccessfulHttpProbe(205, 0L, 0L))
+        assertTrue(isSuccessfulHttpProbe(200, -1L, 1L))
+        assertTrue(isSuccessfulHttpProbe(200, 300_000L, 256 * 1024L))
+
+        assertFalse(isSuccessfulHttpProbe(200, 128L, 127L))
+        assertFalse(isSuccessfulHttpProbe(200, 0L, 0L))
+        assertFalse(isSuccessfulHttpProbe(200, -1L, 0L))
+        assertFalse(isSuccessfulHttpProbe(301, 128L, 128L))
+        assertFalse(isSuccessfulHttpProbe(403, 128L, 128L))
+        assertFalse(isSuccessfulHttpProbe(404, 128L, 128L))
+        assertFalse(isSuccessfulHttpProbe(500, 128L, 128L))
+    }
+
+    @Test
+    fun groupedStrategyTargetsRetainServiceAttribution() {
+        val groups = AppController.services.testTargetGroups()
+        val flat = AppController.services.testTargets()
+        assertTrue("YouTube remains highest priority", groups.first().serviceId == "youtube")
+        assertTrue(groups.all { it.targets.isNotEmpty() })
+        assertEquals(groups.flatMap { it.targets }, flat)
+        assertEquals(12, flat.size)
+        assertEquals(flat.size, flat.distinct().size)
+        assertEquals(groups.size, groups.map { it.serviceId }.distinct().size)
+    }
+
+    @Test
+    fun strategyResultsPersistPerServiceBreakdown() {
+        val result = StrategyResult(
+            strategyId = "test",
+            passed = 4,
+            total = 6,
+            avgMs = 800,
+            score = 699200L,
+            updatedAt = 123456L,
+            serviceResults = mapOf(
+                "youtube" to ServiceProbeSummary("YouTube", 3, 4, 700, 749300L),
+                "discord" to ServiceProbeSummary("Discord", 1, 2, 900, 499100L)
+            )
+        )
+        val restored = StrategyResult.fromJson(result.toJson())
+        assertEquals(result.serviceResults, restored.serviceResults)
+        assertEquals(result.passed, restored.passed)
+        assertEquals(result.total, restored.total)
     }
 
     @Test
