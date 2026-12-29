@@ -206,18 +206,20 @@ class Manager(tk.Tk):
                 serial: (f"Android TV / USB {serial}" if ":" not in serial else f"Android TV по сети {serial}")
                 for serial, state in states.items() if state == "device"
             }
-            # Reuse an already-authorized ADB transport. Do not rescan the LAN
-            # when the TV is already connected to the local ADB server.
-            if ready_now:
+            # Reuse an already-authorized network ADB transport. A USB device
+            # may be a phone or another target, so keep it visible but still scan
+            # the LAN for the Android TV.
+            ready_network = {s: label for s, label in ready_now.items() if ":" in s}
+            if ready_network:
                 self.events.put(("devices", ready_now))
-                self.post(f"Телевизор уже подключён к ADB. Доступно устройств: {len(ready_now)}.")
+                self.post(f"Телевизор уже подключён по сети ADB. Доступно устройств: {len(ready_now)}.")
                 return
 
             unauthorized = [s for s, state in states.items() if state == "unauthorized"]
             offline = [s for s, state in states.items() if state == "offline"]
             nets = local_networks()
             if not nets:
-                self.events.put(("devices", {}))
+                self.events.put(("devices", ready_now))
                 if unauthorized:
                     self.post("ADB видит телевизор, но ожидает подтверждения RSA на ТВ. Разрешите подключение и нажмите «Обновить список».")
                 elif offline:
@@ -234,7 +236,7 @@ class Manager(tk.Tk):
                 open_ips = [ip for ip in pool.map(port_open, hosts) if ip]
 
             if not open_ips:
-                self.events.put(("devices", {}))
+                self.events.put(("devices", ready_now))
                 if unauthorized:
                     self.post("Телевизор найден через ADB, но не авторизован. Подтвердите RSA-запрос на экране ТВ и нажмите «Обновить список».")
                 elif offline:
