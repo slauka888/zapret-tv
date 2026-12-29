@@ -2,6 +2,7 @@ package com.zapret.tv.services
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -42,7 +43,7 @@ class Ipv6IcmpInterceptorTest {
         packet[43] = 8 // non-zero fragment offset
         packet[50] = 0x01
         packet[51] = 0xBB
-        assertEquals(null, Ipv6IcmpInterceptor.udpDestinationPort(packet, packet.size))
+        assertNull(Ipv6IcmpInterceptor.udpDestinationPort(packet, packet.size))
     }
 
     @Test
