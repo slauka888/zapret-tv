@@ -25,8 +25,7 @@ Known test device: HARTENS HTY-55UHD06B-S2, Android 9, 32-bit ARM (`armeabi-v7a`
 - Active work branch: `work/diagnostics-hardening`.
 - Draft PR #3: https://github.com/slauka888/zapret-tv/pull/3
 - PR base / unchanged Stable master SHA at last check: `78d3e979e561085179e79c2b4717086809ef6722`.
-- Current work branch head (including handoff documentation): `c99127d453309c4e7391024abcc9d4897eeacf31`.
-- Last functional-code head before documentation-only commits: `9e618f9e7ac25c43493fe4e6eb5a739a47e900d4`.
+- Last functional-code head before documentation-only commits: `9e618f9e7ac25c43493fe4e6eb5a739a47e900d4`. The current branch head must always be queried live; do not treat this documentation snapshot as the latest SHA.
 - Actions run #206 on the functional-code head: success (tests, lint, debug APK, artifact upload). Artifact: `zapret-tv-1.1.0-debug`, about 2.74 MB. This confirms compilation and artifact upload only; it does **not** confirm the installed Developer channel can update.
 - Documentation commits added `AGENTS.md` and this handoff. Actions run #207 for the documentation head was queued at last check; re-check before relying on its result.
 - PR #3 remains Draft and unmerged. Keep it that way until the user authorizes otherwise.
