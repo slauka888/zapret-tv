@@ -4,6 +4,11 @@ import android.content.Context
 import android.content.SharedPreferences
 
 class Prefs(context: Context) {
+    companion object {
+        const val DEFAULT_APK_MANIFEST_URL =
+            "https://api.github.com/repos/slauka888/zapret-tv/releases/latest"
+    }
+
     private val sp: SharedPreferences = context.getSharedPreferences("zapret_tv", Context.MODE_PRIVATE)
 
     var selectedStrategy: String
@@ -59,8 +64,13 @@ class Prefs(context: Context) {
         get() = sp.getString("sites_base_url", "") ?: ""
         set(value) = sp.edit().putString("sites_base_url", value.trim()).apply()
 
+    /** True when the user has not overridden the built-in GitHub Releases source. */
+    val usesDefaultApkManifestUrl: Boolean
+        get() = !sp.contains("apk_manifest_url")
+
     var apkManifestUrl: String
-        get() = sp.getString("apk_manifest_url", "") ?: ""
+        get() = if (usesDefaultApkManifestUrl) DEFAULT_APK_MANIFEST_URL
+        else sp.getString("apk_manifest_url", "") ?: ""
         set(value) = sp.edit().putString("apk_manifest_url", value.trim()).apply()
 
     var listsUpdatedAt: Long
