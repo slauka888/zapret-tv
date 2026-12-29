@@ -13,6 +13,7 @@ Worker secrets. Never put either value in the APK or in Git:
   slauka888/zapret-diagnoz, repository permission Contents: Read and write,
   and an expiration date. This is not the ChatGPT GitHub connection token.
 - PAIRING_CODE: one randomly generated 12-digit, single-use pairing code.
+- RATE_LIMIT_HMAC_SECRET: independent random secret (at least 32 random bytes) used to HMAC the source IP for temporary rate-limit buckets. Raw IP addresses are never stored.
 - PAIRING_CODE_EXPIRES_AT: Unix timestamp (seconds) after which the pairing
   code is rejected. Set it to a short window, such as 30–60 minutes.
 
@@ -21,6 +22,7 @@ Example commands from this directory after wrangler login:
     npx wrangler deploy
     npx wrangler secret put GITHUB_TOKEN
     npx wrangler secret put PAIRING_CODE
+    npx wrangler secret put RATE_LIMIT_HMAC_SECRET
     npx wrangler secret put PAIRING_CODE_EXPIRES_AT
 
 Set the pairing-code secret and expiry before making the code available to the

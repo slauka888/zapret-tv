@@ -203,3 +203,16 @@ test("rejects oversized request bodies even when Content-Length is absent", asyn
   }));
   assert.equal(oversizedReport.status, 413);
 });
+
+test("truncates deeply nested values and strips prototype-mutating keys", () => {
+  const source = validReport();
+  let nested = { retained: "safe" };
+  for (let i = 0; i < 20; i++) nested = { child: nested };
+  source.deep = nested;
+  source.state.constructor = { polluted: true };
+  source.state.__proto__ = { injected: true };
+  const clean = sanitizeDiagnosticReport(source);
+  assert.equal(clean.deep.child.child, undefined);
+  assert.equal("constructor" in clean.state, false);
+  assert.equal(Object.getPrototypeOf(clean.state), null);
+});

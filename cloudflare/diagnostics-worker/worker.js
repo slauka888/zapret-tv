@@ -88,19 +88,21 @@ function constantTimeEqual(left, right) {
   return diff === 0;
 }
 
-function cleanValue(value, key = "") {
+function cleanValue(value, key = "", depth = 0) {
+  if (depth > 12) return undefined;
   const normalized = key.replace(/[^a-z0-9]/gi, "").toLowerCase();
-  if (SENSITIVE_KEYS.has(normalized)) return undefined;
+  if (SENSITIVE_KEYS.has(normalized) ||
+      normalized === "__proto__" || normalized === "prototype" || normalized === "constructor") return undefined;
   if (value === null || typeof value === "boolean") return value;
   if (typeof value === "number") return Number.isFinite(value) ? value : undefined;
   if (typeof value === "string") return value.slice(0, 512);
   if (Array.isArray(value)) {
-    return value.slice(0, 100).map(item => cleanValue(item)).filter(item => item !== undefined);
+    return value.slice(0, 100).map(item => cleanValue(item, "", depth + 1)).filter(item => item !== undefined);
   }
   if (typeof value === "object") {
-    const result = {};
+    const result = Object.create(null);
     for (const [childKey, childValue] of Object.entries(value).slice(0, 100)) {
-      const cleaned = cleanValue(childValue, childKey);
+      const cleaned = cleanValue(childValue, childKey, depth + 1);
       if (cleaned !== undefined) result[childKey] = cleaned;
     }
     return result;
@@ -392,11 +394,15 @@ export default {
         (url.pathname !== "/v1/pair" && url.pathname !== "/v1/upload")) {
       return jsonResponse({ ok: false, error: "not_found" }, 404);
     }
-    const ip = request.headers.get("CF-Connecting-IP") || "unknown";
-    const rateKey = env.GITHUB_TOKEN || env.PAIRING_CODE || "not-configured";
-    const ipHash = await keyedHashHex(ip, rateKey);
     const headers = new Headers(request.headers);
-    headers.set("X-Client-IP-Hash", ipHash);
+    if (url.pathname === "/v1/pair") {
+      if (!env.RATE_LIMIT_HMAC_SECRET) {
+        return jsonResponse({ ok: false, error: "pairing_not_configured" }, 503);
+      }
+      const ip = request.headers.get("CF-Connecting-IP") || "unknown";
+      const ipHash = await keyedHashHex(ip, env.RATE_LIMIT_HMAC_SECRET);
+      headers.set("X-Client-IP-Hash", ipHash);
+    }
     const forwarded = new Request("https://registry" + url.pathname, {
       method: request.method,
       headers,
