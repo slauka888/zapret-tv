@@ -321,7 +321,7 @@ class AppSmokeTest {
         idle()
         var texts = allTexts(container.getChildAt(0))
         assertTrue(texts.any { it.contains(BuildConfig.VERSION_NAME) })
-        assertTrue(texts.any { it.contains("releases?per_page=20") })
+        assertTrue(texts.any { it.contains("api.github.com/repos/slauka888/zapret-") })
 
         activity.navigate(ScreenId.SETTINGS)
         idle()
