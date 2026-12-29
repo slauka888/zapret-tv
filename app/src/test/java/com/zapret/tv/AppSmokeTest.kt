@@ -699,8 +699,12 @@ class AppSmokeTest {
         val root = container.getChildAt(0)
 
         // Stable and Developer builds must show their own built-in update channel.
-        val expectedChannelName = if (BuildConfig.DEBUG) "GitHub Developer Builds" else "GitHub Releases"
-        assertTrue(allTexts(root).any { it.contains(expectedChannelName) })
+        val expectedChannelLabel = if (BuildConfig.DEBUG) {
+            "GitHub Developer • по умолчанию"
+        } else {
+            "GitHub Releases • по умолчанию"
+        }
+        assertTrue(allTexts(root).any { it.contains(expectedChannelLabel) })
         assertTrue(allTexts(root).contains("Проверить и обновить"))
 
         // Validation rejects non-http URLs without losing the default channel.
