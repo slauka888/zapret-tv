@@ -151,7 +151,12 @@ def main():
             "note": "Команда по умолчанию из ByeByeDPI",
         },
     ]
+    seen_args = {item["args"] for item in strategies}
     for idx, line in enumerate(raw, 1):
+        # Upstream lists can contain the same command more than once.
+        if line in seen_args:
+            continue
+        seen_args.add(line)
         strategies.append({
             "id": f"s{idx:02d}",
             "name": f"{idx:02d}. {describe(line)}",
