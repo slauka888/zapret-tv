@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-12-28",
+  "updated": "2026-12-29",
   "sni": "www.google.com",
   "strategies": [
     {
@@ -287,11 +287,6 @@
       "id": "s44",
       "name": "44. Fake -1 + TTL 8 + FakeSNI",
       "args": "-f-1 -t8 -n {sni} -a1"
-    },
-    {
-      "id": "s45",
-      "name": "45. FakeSNI + TLSmod r + Disorder 1 + Fake -1",
-      "args": "-n {sni} -Qr -d1 -f-1 -a1"
     },
     {
       "id": "s46",
