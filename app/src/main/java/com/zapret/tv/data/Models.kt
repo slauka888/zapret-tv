@@ -10,13 +10,29 @@ data class Strategy(
     val enabled: Boolean = true
 )
 
+data class ServiceTestTargets(
+    val serviceId: String,
+    val serviceName: String,
+    val priority: Int,
+    val targets: List<String>
+)
+
+data class ServiceProbeSummary(
+    val serviceName: String,
+    val passed: Int,
+    val total: Int,
+    val avgMs: Int,
+    val score: Long
+)
+
 data class StrategyResult(
     val strategyId: String,
     val passed: Int,
     val total: Int,
     val avgMs: Int,
     val score: Long,
-    val updatedAt: Long
+    val updatedAt: Long,
+    val serviceResults: Map<String, ServiceProbeSummary> = emptyMap()
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("id", strategyId)
@@ -25,17 +41,47 @@ data class StrategyResult(
         put("avgMs", avgMs)
         put("score", score)
         put("updatedAt", updatedAt)
+        put("services", JSONObject().apply {
+            for ((id, summary) in serviceResults) {
+                put(id, JSONObject().apply {
+                    put("name", summary.serviceName)
+                    put("passed", summary.passed)
+                    put("total", summary.total)
+                    put("avgMs", summary.avgMs)
+                    put("score", summary.score)
+                })
+            }
+        })
     }
 
     companion object {
-        fun fromJson(o: JSONObject): StrategyResult = StrategyResult(
-            strategyId = o.optString("id"),
-            passed = o.optInt("passed"),
-            total = o.optInt("total"),
-            avgMs = o.optInt("avgMs"),
-            score = o.optLong("score"),
-            updatedAt = o.optLong("updatedAt")
-        )
+        fun fromJson(o: JSONObject): StrategyResult {
+            val perService = LinkedHashMap<String, ServiceProbeSummary>()
+            val services = o.optJSONObject("services")
+            if (services != null) {
+                val keys = services.keys()
+                while (keys.hasNext()) {
+                    val id = keys.next()
+                    val item = services.optJSONObject(id) ?: continue
+                    perService[id] = ServiceProbeSummary(
+                        serviceName = item.optString("name", id),
+                        passed = item.optInt("passed"),
+                        total = item.optInt("total"),
+                        avgMs = item.optInt("avgMs"),
+                        score = item.optLong("score")
+                    )
+                }
+            }
+            return StrategyResult(
+                strategyId = o.optString("id"),
+                passed = o.optInt("passed"),
+                total = o.optInt("total"),
+                avgMs = o.optInt("avgMs"),
+                score = o.optLong("score"),
+                updatedAt = o.optLong("updatedAt"),
+                serviceResults = perService
+            )
+        }
     }
 }
 
