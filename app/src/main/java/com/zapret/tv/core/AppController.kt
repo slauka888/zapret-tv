@@ -262,7 +262,10 @@ object AppController {
     }
 
     fun onVpnStopped(error: String?) {
-        DiagnosticsLogger.event("vpn.stopped", if (error == null) "result=ok" else "result=error")
+        DiagnosticsLogger.event(
+            "vpn.stopped",
+            if (error == null) "result=ok" else "result=error;detail=$error"
+        )
         mainHandler.post {
             vpnState = VpnState.STOPPED
             vpnDetail = ""

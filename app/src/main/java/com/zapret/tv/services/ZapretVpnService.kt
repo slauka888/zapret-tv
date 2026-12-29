@@ -18,6 +18,7 @@ import android.util.Log
 import com.zapret.tv.MainActivity
 import com.zapret.tv.R
 import com.zapret.tv.core.AppController
+import com.zapret.tv.core.DiagnosticsLogger
 import com.zapret.tv.core.NativeEngine
 import com.zapret.tv.core.ProxySession
 import java.util.concurrent.Executors
@@ -52,6 +53,7 @@ class ZapretVpnService : VpnService() {
                 }
             } catch (t: Throwable) {
                 Log.e(TAG, "Cannot start VPN service", t)
+                DiagnosticsLogger.event("vpn.start.request.error", "type=${t.javaClass.simpleName}")
                 AppController.onVpnStopped("Не удалось запустить VPN-сервис: ${t.message}")
             }
         }
@@ -131,6 +133,7 @@ class ZapretVpnService : VpnService() {
             startForegroundCompat(currentNotificationText.ifBlank { "Запуск DPI-обхода…" })
         } catch (t: Throwable) {
             Log.e(TAG, "startForeground failed", t)
+            DiagnosticsLogger.event("vpn.foreground.error", "type=${t.javaClass.simpleName}")
             AppController.onVpnStopped("Не удалось запустить foreground-сервис: ${t.message}")
             shutdownService()
             return
@@ -209,16 +212,24 @@ class ZapretVpnService : VpnService() {
     private fun isStopRequested(): Boolean = synchronized(lock) { stopRequested }
 
     private fun doStart() {
+        DiagnosticsLogger.event("vpn.start.begin")
         try {
             if (isStopRequested()) throw StartAbort(null)
             val strategy = AppController.strategies.selected()
+            DiagnosticsLogger.event("vpn.strategy.selected", "id=${strategy.id}")
             AppController.onVpnDetail("Запуск прокси ByeDPI…")
             AppController.beginVpnSessionTelemetry()
             val args = AppController.strategies.resolveArgs(strategy, PROXY_PORT)
             val session = ProxySession(args, tag = "vpn", onEvent = { obj -> AppController.onTelemetryEvent(obj) })
             synchronized(lock) { proxySession = session }
+            val proxyStartedAt = System.currentTimeMillis()
+            DiagnosticsLogger.event("vpn.proxy.start", "argsCount=${args.size}")
             session.start()
             val ready = session.awaitReady(PROXY_PORT, 5500L, cancelled = { isStopRequested() })
+            DiagnosticsLogger.event(
+                "vpn.proxy.ready",
+                "ready=$ready;elapsedMs=${System.currentTimeMillis() - proxyStartedAt};exitCode=${session.exitCode ?: "running"}"
+            )
             if (!ready) {
                 if (isStopRequested()) throw StartAbort(null)
                 throw StartAbort("Прокси ByeDPI не запустился. Проверьте выбранную стратегию")
@@ -226,8 +237,13 @@ class ZapretVpnService : VpnService() {
             if (isStopRequested()) throw StartAbort(null)
 
             AppController.onVpnDetail("Создание VPN-туннеля…")
+            DiagnosticsLogger.event("vpn.tun.create")
             val tunFd = buildVpnInterface()
             synchronized(lock) { tun = tunFd }
+            DiagnosticsLogger.event(
+                "vpn.tun.ready",
+                "ipv6=${AppController.prefs.ipv6};dnsConfigured=${AppController.prefs.dns.isNotBlank()};fdValid=${tunFd.fd >= 0}"
+            )
 
             tunnelExit = null
             val tt = Thread({
@@ -238,6 +254,7 @@ class ZapretVpnService : VpnService() {
                     -99
                 }
                 tunnelExit = rc
+                DiagnosticsLogger.event("vpn.tunnel.exit", "code=$rc")
                 onTunnelThreadExited(rc)
             }, "zapret-tunnel")
             tt.isDaemon = true
@@ -245,6 +262,7 @@ class ZapretVpnService : VpnService() {
             tt.start()
 
             try { Thread.sleep(160L) } catch (_: InterruptedException) {}
+            DiagnosticsLogger.event("vpn.tunnel.start", "configMtu=8500")
             if (isStopRequested()) throw StartAbort(null)
             val exit = tunnelExit
             if (exit != null) throw StartAbort("Туннель hev-socks5 не запустился (код $exit)")
@@ -258,10 +276,15 @@ class ZapretVpnService : VpnService() {
             AppController.onVpnRunning()
             updateNotification("Обход активен • ${strategy.name}")
         } catch (abort: StartAbort) {
+            DiagnosticsLogger.event("vpn.start.aborted", "reason=${abort.userMessage ?: "cancelled"}")
             cleanupEngine()
             afterCleanup(abort.userMessage)
         } catch (t: Throwable) {
             Log.e(TAG, "Engine start failed", t)
+            DiagnosticsLogger.event(
+                "vpn.start.error",
+                "type=${t.javaClass.simpleName};message=${t.message ?: "none"}"
+            )
             val message = t.message ?: t.javaClass.simpleName
             cleanupEngine()
             afterCleanup("Ошибка запуска: $message")
@@ -326,6 +349,7 @@ class ZapretVpnService : VpnService() {
     }
 
     private fun onTunnelThreadExited(rc: Int) {
+        DiagnosticsLogger.event("vpn.tunnel.thread.exited", "code=$rc")
         var schedule = false
         synchronized(lock) {
             if (phase == "RUNNING" && !stopRequested) {
@@ -343,7 +367,11 @@ class ZapretVpnService : VpnService() {
 
     /** Release native resources. Must run on the worker executor (or a cleanup thread). */
     private fun cleanupEngine() {
-        try { NativeEngine.nativeStopTunnel() } catch (_: Throwable) {}
+        val cleanupStartedAt = System.currentTimeMillis()
+        DiagnosticsLogger.event("vpn.cleanup.begin")
+        try { NativeEngine.nativeStopTunnel() } catch (t: Throwable) {
+            DiagnosticsLogger.event("vpn.cleanup.tunnel.error", "type=${t.javaClass.simpleName}")
+        }
         val tt = synchronized(lock) { tunnelThread.also { tunnelThread = null } }
         if (tt != null && tt !== Thread.currentThread()) {
             try { tt.join(1300) } catch (_: InterruptedException) {}
@@ -364,6 +392,10 @@ class ZapretVpnService : VpnService() {
             phase = "IDLE"
             stopRequested = false
         }
+        DiagnosticsLogger.event(
+            "vpn.cleanup.done",
+            "elapsedMs=${System.currentTimeMillis() - cleanupStartedAt}"
+        )
     }
 
     private fun buildVpnInterface(): ParcelFileDescriptor {

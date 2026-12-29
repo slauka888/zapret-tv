@@ -40,6 +40,7 @@ class ProxySession(
 
     fun start(): Boolean {
         if (!started.compareAndSet(false, true)) return false
+        DiagnosticsLogger.event("proxy.session.start", "tag=$tag")
         readerThread = Thread({
             try {
                 val stream = FileInputStream(readPfd.fileDescriptor)
@@ -54,7 +55,8 @@ class ProxySession(
                         // Ignore malformed/truncated telemetry lines.
                     }
                 }
-            } catch (_: Exception) {
+            } catch (t: Exception) {
+                DiagnosticsLogger.event("proxy.telemetry.reader.error", "type=${t.javaClass.simpleName}")
             } finally {
                 try { readPfd.close() } catch (_: Exception) {}
             }
@@ -69,8 +71,10 @@ class ProxySession(
                 code = NativeEngine.nativeStartProxy(args.toTypedArray(), writePfd.fd)
             } catch (t: Throwable) {
                 code = -98
+                DiagnosticsLogger.event("proxy.native.error", "type=${t.javaClass.simpleName};tag=$tag")
             } finally {
                 exitCode = code
+                DiagnosticsLogger.event("proxy.native.exit", "code=$code;tag=$tag")
                 try { writePfd.close() } catch (_: Exception) {}
             }
         }, "zapret-proxy-$tag").apply {
@@ -84,20 +88,38 @@ class ProxySession(
 
     /** Poll the SOCKS listener until it accepts connections or the proxy dies. */
     fun awaitReady(port: Int, timeoutMs: Long, cancelled: () -> Boolean = { false }): Boolean {
-        val deadline = SystemClock.elapsedRealtime() + timeoutMs
+        val startedAt = SystemClock.elapsedRealtime()
+        val deadline = startedAt + timeoutMs
         while (SystemClock.elapsedRealtime() < deadline) {
-            if (cancelled()) return false
+            if (cancelled()) {
+                DiagnosticsLogger.event("proxy.ready.cancelled", "tag=$tag")
+                return false
+            }
             val pt = proxyThread
-            if (pt != null && !pt.isAlive) return false
+            if (pt != null && !pt.isAlive) {
+                DiagnosticsLogger.event(
+                    "proxy.ready.process_exited",
+                    "tag=$tag;exitCode=${exitCode ?: "unknown"};elapsedMs=${SystemClock.elapsedRealtime() - startedAt}"
+                )
+                return false
+            }
             try {
                 Socket().use { s ->
                     s.connect(InetSocketAddress("127.0.0.1", port), 180)
+                    DiagnosticsLogger.event(
+                        "proxy.ready.success",
+                        "tag=$tag;elapsedMs=${SystemClock.elapsedRealtime() - startedAt}"
+                    )
                     return true
                 }
             } catch (_: Exception) {
             }
-            try { Thread.sleep(35) } catch (_: InterruptedException) { return false }
+            try { Thread.sleep(35) } catch (_: InterruptedException) {
+                DiagnosticsLogger.event("proxy.ready.interrupted", "tag=$tag")
+                return false
+            }
         }
+        DiagnosticsLogger.event("proxy.ready.timeout", "tag=$tag;timeoutMs=$timeoutMs")
         return false
     }
 
