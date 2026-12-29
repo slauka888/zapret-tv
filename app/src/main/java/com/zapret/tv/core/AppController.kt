@@ -587,6 +587,17 @@ object AppController {
     }
 
     private fun launchAutoTest() {
+        val enabledServiceIds = services.all().filter { services.isEnabled(it.id) }.map { it.id }
+        DiagnosticsLogger.event(
+            "autotest.settings",
+            "enabledServices=" + enabledServiceIds.joinToString(",") +
+                ";proxyMode=" + prefs.proxyMode +
+                ";proxyOnly=" + prefs.proxyOnly +
+                ";blockQuic=" + prefs.blockQuic +
+                ";ipv6=" + prefs.ipv6 +
+                ";timeoutMs=" + prefs.testTimeoutMs +
+                ";selectedStrategy=" + strategies.selected().id
+        )
         DiagnosticsLogger.event(
             "autotest.started",
             "strategies=" + strategies.enabledStrategiesList().size +
@@ -619,12 +630,7 @@ object AppController {
     }
 
     private fun finishAutoTest(outcome: TestOutcome) {
-        DiagnosticsLogger.event(
-            "autotest.finished",
-            "tested=" + outcome.tested +
-                ";bestFound=" + (outcome.bestId != null) +
-                ";cancelled=" + outcome.cancelled
-        )
+        val previouslySelected = strategies.selected().id
         testing = false
         testProgress = null
         testBest = null
@@ -642,6 +648,16 @@ object AppController {
         }
         testSummary = summary
         prefs.lastTestSummary = summary
+        DiagnosticsLogger.event(
+            "autotest.finished",
+            "tested=" + outcome.tested +
+                ";bestFound=" + (outcome.bestId != null) +
+                ";bestId=" + (outcome.bestId ?: "none") +
+                ";previousStrategy=" + previouslySelected +
+                ";selectedAfter=" + strategies.selected().id +
+                ";keptPrevious=" + (outcome.bestId == null) +
+                ";cancelled=" + outcome.cancelled
+        )
         toast(summary)
         notifyNow()
         val cb = pendingTestCompletion
