@@ -498,7 +498,7 @@ class AppSmokeTest {
         // Default service targets
         val targets = AppController.services.testTargets()
         assertTrue(targets.size in 3..12)
-        assertEquals("youtube.com", targets.first())
+        assertEquals("https://www.youtube.com/generate_204", targets.first())
         assertTrue(targets.contains("youtu.be"))
 
         // Strategies bundled
