@@ -238,8 +238,8 @@ class UpdatesScreen(activity: MainActivity) : BaseScreen(activity) {
             inputTypeFlags = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI,
             positiveLabel = "Сохранить",
             validate = { value ->
-                if (value.isNotEmpty() && !value.startsWith("http://", true) && !value.startsWith("https://", true)) {
-                    "Ссылка должна начинаться с http:// или https://"
+                if (value.isNotEmpty() && !value.startsWith("https://", true)) {
+                    "Для обновлений APK нужна HTTPS-ссылка"
                 } else null
             }
         ) { value ->
