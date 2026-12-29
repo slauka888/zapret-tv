@@ -321,19 +321,16 @@ class DashboardScreen(activity: MainActivity) : BaseScreen(activity) {
         servicesTileDesc = addTile(tilesRow1, 0, "SRV", "Сервисы", "YouTube, Discord, Telegram и свои") {
             activity.navigate(ScreenId.SERVICES)
         }
-        strategiesTileDesc = addTile(tilesRow1, 1, "STR", "Стратегии", "Профили обхода: вручную или автотест") {
+        strategiesTileDesc = addTile(tilesRow1, 1, "STR", "Стратегии", "Список профилей и единый запуск автотеста") {
             activity.navigate(ScreenId.STRATEGIES)
         }
-        addTile(tilesRow1, 2, "AUTO", "Автотест", "Подобрать рабочую стратегию заново") {
-            activity.openAutoTest()
-        }
-        addTile(tilesRow2, 0, "NET", "Анализ трафика", "Что открывается, а что режет DPI") {
+        addTile(tilesRow1, 2, "NET", "Анализ трафика", "Что открывается, а что режет DPI") {
             activity.navigate(ScreenId.TRAFFIC)
         }
-        addTile(tilesRow2, 1, "UPD", "Обновления", "Списки, стратегии и самообновление") {
+        addTile(tilesRow2, 0, "UPD", "Обновления", "Списки, стратегии и самообновление") {
             activity.navigate(ScreenId.UPDATES)
         }
-        addTile(tilesRow2, 2, "SET", "Настройки", "DNS, IPv6, автозапуск, источники") {
+        addTile(tilesRow2, 1, "SET", "Настройки", "DNS, IPv6, автозапуск, источники") {
             activity.navigate(ScreenId.SETTINGS)
         }
 

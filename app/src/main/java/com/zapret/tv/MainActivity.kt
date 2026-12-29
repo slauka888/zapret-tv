@@ -232,16 +232,6 @@ class MainActivity : Activity(), AppController.Listener {
         }
     }
 
-    /** Jump to the strategies screen and (re)start the auto-test. */
-    fun openAutoTest() {
-        dismissActiveDialog()
-        val alreadyTesting = AppController.testing
-        navigate(ScreenId.STRATEGIES)
-        if (!alreadyTesting) {
-            container.post { AppController.startAutoTest() }
-        }
-    }
-
     /**
      * Build a privacy-redacted archive locally and open the Android share sheet.
      * Zapret TV never uploads the archive automatically.

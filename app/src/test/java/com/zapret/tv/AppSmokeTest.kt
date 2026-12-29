@@ -201,6 +201,8 @@ class AppSmokeTest {
         assertTrue("ZAPRET title expected: $dashTexts", dashTexts.contains("ZAPRET"))
         assertTrue(dashTexts.any { it == "ВЫКЛЮЧЕН" })
         assertTrue(dashTexts.any { it.contains("YouTube") })
+        assertTrue("Strategies is the single entry point for manual selection and autotest", dashTexts.contains("Стратегии"))
+        assertFalse("A separate duplicate Autotest tile must not be shown", dashTexts.contains("Автотест"))
 
         val screens = listOf(
             ScreenId.SERVICES to "YouTube",
