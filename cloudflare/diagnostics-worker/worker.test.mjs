@@ -212,7 +212,15 @@ test("truncates deeply nested values and strips prototype-mutating keys", () => 
   source.state.constructor = { polluted: true };
   source.state.__proto__ = { injected: true };
   const clean = sanitizeDiagnosticReport(source);
-  assert.equal(clean.deep.child.child, undefined);
+  let cursor = clean.deep;
+  let depth = 0;
+  while (cursor && cursor.child) {
+    cursor = cursor.child;
+    depth++;
+    assert.ok(depth <= 11, "sanitized nesting must stop at 12 levels");
+  }
+  assert.equal(cursor.child, undefined);
   assert.equal("constructor" in clean.state, false);
+  assert.doesNotThrow(() => JSON.stringify(clean));
   assert.equal(Object.getPrototypeOf(clean.state), null);
 });
