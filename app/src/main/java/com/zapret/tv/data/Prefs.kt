@@ -2,11 +2,14 @@ package com.zapret.tv.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.zapret.tv.BuildConfig
 
 class Prefs(context: Context) {
     companion object {
         const val DEFAULT_APK_MANIFEST_URL =
             "https://api.github.com/repos/slauka888/zapret-tv/releases/latest"
+        const val DEFAULT_DEVELOPER_APK_MANIFEST_URL =
+            "https://api.github.com/repos/slauka888/zapret-tv/releases?per_page=20"
     }
 
     private val sp: SharedPreferences = context.getSharedPreferences("zapret_tv", Context.MODE_PRIVATE)
@@ -69,8 +72,9 @@ class Prefs(context: Context) {
         get() = !sp.contains("apk_manifest_url")
 
     var apkManifestUrl: String
-        get() = if (usesDefaultApkManifestUrl) DEFAULT_APK_MANIFEST_URL
-        else sp.getString("apk_manifest_url", "") ?: ""
+        get() = if (usesDefaultApkManifestUrl) {
+            if (BuildConfig.DEBUG) DEFAULT_DEVELOPER_APK_MANIFEST_URL else DEFAULT_APK_MANIFEST_URL
+        } else sp.getString("apk_manifest_url", "") ?: ""
         set(value) = sp.edit().putString("apk_manifest_url", value.trim()).apply()
 
     var listsUpdatedAt: Long
