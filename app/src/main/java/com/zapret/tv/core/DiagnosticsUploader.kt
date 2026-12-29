@@ -5,12 +5,19 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import com.zapret.tv.BuildConfig
+import com.zapret.tv.services.ZapretVpnService
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.io.IOException
+import java.net.ConnectException
+import java.net.InetSocketAddress
+import java.net.Proxy
+import java.net.SocketException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.security.KeyPair
 import java.security.KeyPairGenerator
 import java.security.KeyStore
@@ -20,6 +27,7 @@ import java.security.Signature
 import java.security.spec.ECGenParameterSpec
 import java.util.Locale
 import java.util.concurrent.TimeUnit
+import javax.net.ssl.SSLException
 
 /**
  * Developer-only diagnostics uploader. The private P-256 key is created and
@@ -151,8 +159,10 @@ internal class DiagnosticsUploader(context: Context) {
     }
 
     private fun execute(request: Request): JSONObject {
+        val socksProxy = activeLocalSocksProxy()
+        val requestClient = socksProxy?.let { client.newBuilder().proxy(it).build() } ?: client
         try {
-            client.newCall(request).execute().use { response ->
+            requestClient.newCall(request).execute().use { response ->
                 val raw = response.body?.string().orEmpty()
                 val json = try { JSONObject(raw) } catch (_: Exception) { JSONObject() }
                 if (!response.isSuccessful) {
@@ -162,9 +172,31 @@ internal class DiagnosticsUploader(context: Context) {
             }
         } catch (e: UploadException) {
             throw e
-        } catch (_: Exception) {
-            throw UploadException("Сервер диагностики недоступен. Проверьте интернет и повторите попытку.")
+        } catch (e: Exception) {
+            throw UploadException(diagnosticsNetworkErrorMessage(e, socksProxy != null))
         }
+    }
+
+    /**
+     * Android excludes the app itself from its VpnService TUN. When the
+     * Developer app's ByeDPI proxy is running, route its own diagnostics HTTP
+     * calls through that local SOCKS5 listener instead of silently bypassing it.
+     */
+    private fun activeLocalSocksProxy(): Proxy? {
+        if (!BuildConfig.DEBUG || BuildConfig.APPLICATION_ID != "com.zapret.tv.debug") return null
+        val port = when {
+            AppController.vpnState == AppController.VpnState.RUNNING -> ZapretVpnService.PROXY_PORT
+            AppController.proxyState == AppController.ProxyState.RUNNING -> {
+                try {
+                    AppController.prefs.proxyPort
+                } catch (_: UninitializedPropertyAccessException) {
+                    return null
+                }
+            }
+            else -> return null
+        }
+        if (port !in 1..65535) return null
+        return Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", port))
     }
 
     private fun messageFor(error: String, status: Int = 0): String = when (error) {
@@ -254,5 +286,25 @@ internal class DiagnosticsUploader(context: Context) {
         } catch (_: Exception) {
             throw UploadException("Не удалось подготовить подпись запроса.")
         }
+    }
+}
+
+internal fun diagnosticsNetworkErrorMessage(error: Throwable, viaLocalProxy: Boolean): String {
+    val causes = generateSequence(error) { it.cause }.take(12).toList()
+    return when {
+        causes.any { it is UnknownHostException } ->
+            "Не удалось найти адрес сервера диагностики (ошибка DNS)."
+        causes.any { it is SSLException } ->
+            "Не удалось установить защищённое TLS-соединение с сервером диагностики."
+        causes.any { it is SocketTimeoutException } ->
+            if (viaLocalProxy) "Истекло время ожидания ответа через прокси ByeDPI."
+            else "Истекло время ожидания ответа сервера диагностики."
+        causes.any { it is ConnectException } ->
+            if (viaLocalProxy) "Не удалось подключиться к локальному SOCKS5-прокси ByeDPI. Проверьте, что обход запущен."
+            else "Не удалось установить соединение с сервером диагностики."
+        causes.any { it is SocketException } ->
+            "Сетевое соединение с сервером диагностики было прервано."
+        else ->
+            "Сетевая ошибка при обращении к серверу диагностики (" + error.javaClass.simpleName + ")."
     }
 }

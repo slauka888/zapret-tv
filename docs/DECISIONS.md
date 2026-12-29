@@ -104,3 +104,23 @@ The Cloudflare control-plane integration can verify existing secret bindings but
 - The app protocol and Android Keystore keys are unchanged; no APK update is required for this backend-only change.
 
 **Status:** Accepted for Developer diagnostics.
+
+
+## 2026-12-30 — Route Developer diagnostics through the active local ByeDPI SOCKS5 proxy
+
+**Context**
+The Android VpnService excludes the app package from its own TUN. Diagnostics requests made by OkHttp therefore bypass the VPN/TUN path and can fail on networks where the direct route to the Worker is unavailable, even while the user's ByeDPI engine is running.
+
+**Decision**
+- When the Developer app's VPN is running, send both pairing and report-upload HTTP requests through the local ByeDPI SOCKS5 listener on 127.0.0.1:1080.
+- When standalone proxy mode is running, use the configured local SOCKS5 port.
+- When neither local proxy is running, preserve the existing direct connection behavior.
+- Do not retry a failed proxy request automatically over direct networking; a request may have reached the server even if its response was lost, and a duplicate upload/pairing attempt would be ambiguous.
+- Surface DNS, TLS, timeout, refused-connection and reset failures as distinct user-facing messages without exposing raw host, IP or exception text.
+
+**Consequences**
+- Keep diagnostics user-initiated and Developer-only.
+- Test wrapped network exceptions and the active-proxy routing behavior.
+- Stable networking, package identity, signing and update channel remain unchanged.
+
+**Status:** Accepted for Developer diagnostics.
