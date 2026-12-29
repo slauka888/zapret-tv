@@ -134,7 +134,31 @@ class AppSmokeTest {
             "YouTube needs a stable HTTPS 204 probe, not only hostname-root requests",
             youtubeTargets.contains("https://www.youtube.com/generate_204")
         )
+        assertEquals(
+            "Two actual googlevideo edge hosts should be sampled for transport diagnostics",
+            2,
+            youtubeTargets.count { isYoutubeCdnDiagnosticTarget(it) }
+        )
         assertTrue("Google keeps at least one test target when enabled", groups.any { it.serviceId == "google" })
+    }
+
+
+    @Test
+    fun youtubeOnlyAutotestUsesOnlyYoutubeAndIncludesVideoCdnDiagnostics() {
+        val services = AppController.services
+        val previous = services.all().associate { it.id to services.isEnabled(it.id) }
+        try {
+            previous.keys.forEach { id -> services.setEnabled(id, id == "youtube") }
+
+            val groups = services.testTargetGroups()
+            assertEquals(listOf("youtube"), groups.map { it.serviceId })
+            val targets = groups.single().targets
+            assertEquals(12, targets.size)
+            assertTrue(targets.contains("https://www.youtube.com/generate_204"))
+            assertEquals(2, targets.count { isYoutubeCdnDiagnosticTarget(it) })
+        } finally {
+            previous.forEach { (id, enabled) -> services.setEnabled(id, enabled) }
+        }
     }
 
     @Test
