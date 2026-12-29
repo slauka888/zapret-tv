@@ -174,10 +174,16 @@ class AppSmokeTest {
             serviceResults = mapOf(
                 "youtube" to ServiceProbeSummary("YouTube", 3, 4, 700, 749300L),
                 "discord" to ServiceProbeSummary("Discord", 1, 2, 900, 499100L)
-            )
+            ),
+            diagnosticProbeCount = 4,
+            diagnosticHttpResponses = 3,
+            diagnosticHttpStatusCounts = mapOf(200 to 2, 404 to 1)
         )
         val restored = StrategyResult.fromJson(result.toJson())
         assertEquals(result.serviceResults, restored.serviceResults)
+        assertEquals(result.diagnosticProbeCount, restored.diagnosticProbeCount)
+        assertEquals(result.diagnosticHttpResponses, restored.diagnosticHttpResponses)
+        assertEquals(result.diagnosticHttpStatusCounts, restored.diagnosticHttpStatusCounts)
         assertEquals(result.passed, restored.passed)
         assertEquals(result.total, restored.total)
     }

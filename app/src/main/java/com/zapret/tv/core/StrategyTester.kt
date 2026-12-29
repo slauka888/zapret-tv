@@ -41,7 +41,8 @@ data class TestOutcome(
     val bestName: String?,
     val tested: Int,
     val cancelled: Boolean,
-    val anySuccess: Boolean
+    val anySuccess: Boolean,
+    val diagnosticSummary: String = ""
 )
 
 /** Classifies network failures without retaining exception messages or host names. */
@@ -81,6 +82,21 @@ internal fun isSuccessfulHttpProbe(statusCode: Int, declaredBytes: Long, downloa
 internal fun qualifiesForStrategySelection(result: StrategyResult, requireYoutube: Boolean): Boolean {
     if (!requireYoutube) return result.passed > 0
     return (result.serviceResults["youtube"]?.passed ?: 0) > 0
+}
+
+internal fun formatYoutubeCdnSummary(
+    probeCount: Int,
+    httpResponses: Int,
+    statusCounts: Map<Int, Int>
+): String {
+    if (probeCount <= 0) return ""
+    val safeResponses = httpResponses.coerceIn(0, probeCount)
+    val withoutResponse = probeCount - safeResponses
+    val codes = statusCounts.toSortedMap().entries.joinToString(", ") {
+        it.key.toString() + "×" + it.value
+    }
+    return "YouTube CDN: HTTP $safeResponses/$probeCount, без HTTP-ответа $withoutResponse" +
+        if (codes.isNotBlank()) "; коды: $codes" else ""
 }
 
 internal fun formatProbeTargetOutcome(
@@ -157,6 +173,9 @@ class StrategyTester(
         var best: StrategyResult? = null
         var bestName: String? = null
         var tested = 0
+        var cdnProbeCount = 0
+        var cdnHttpResponses = 0
+        val cdnHttpStatusCounts = LinkedHashMap<Int, Int>()
         val port = 10900
         var wasCancelled = false
 
@@ -188,6 +207,11 @@ class StrategyTester(
             }
             val r = result ?: continue
             tested++
+            cdnProbeCount += r.diagnosticProbeCount
+            cdnHttpResponses += r.diagnosticHttpResponses
+            for ((status, count) in r.diagnosticHttpStatusCounts) {
+                cdnHttpStatusCounts[status] = (cdnHttpStatusCounts[status] ?: 0) + count
+            }
             DiagnosticsLogger.event(
                 "autotest.strategy.result",
                 "id=" + r.strategyId + ";passed=" + r.passed + ";total=" + r.total +
@@ -218,7 +242,10 @@ class StrategyTester(
             bestName = bestName,
             tested = tested,
             cancelled = wasCancelled || cancelled.get(),
-            anySuccess = best != null
+            anySuccess = best != null,
+            diagnosticSummary = formatYoutubeCdnSummary(
+                cdnProbeCount, cdnHttpResponses, cdnHttpStatusCounts
+            )
         )
     }
 
@@ -258,6 +285,9 @@ class StrategyTester(
             onProgress(TestProgress(idx + 1, total, strategy.id, strategy.name, "проверка всех целей", best))
             val attempts = probeAll(targets, port, timeout, cancelled)
             if (cancelled.get()) return null
+            val cdnAttempts = attempts.filter { isYoutubeCdnDiagnosticTarget(it.target.url) }
+            val cdnHttpStatusCounts = cdnAttempts.mapNotNull { it.details.httpStatus }
+                .groupingBy { it }.eachCount()
 
             // Aggregate probes by service and failure category. This preserves the
             // useful failure signal without writing one event for every target.
@@ -364,7 +394,12 @@ class StrategyTester(
                 avgMs = avg,
                 score = score,
                 updatedAt = System.currentTimeMillis(),
-                serviceResults = serviceResults
+                serviceResults = serviceResults,
+                diagnosticProbeCount = cdnAttempts.size,
+                diagnosticHttpResponses = cdnAttempts.count {
+                    isHttpResponseReachable(it.details.httpStatus)
+                },
+                diagnosticHttpStatusCounts = cdnHttpStatusCounts
             )
             Log.d(TAG, "Final strategy " + strategy.id + ": " + passed + "/" + scoredTotal +
                 " scored probes (network probes=" + targets.size + ") avgMs=" + avg + " score=" + score)

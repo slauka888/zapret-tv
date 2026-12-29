@@ -647,7 +647,9 @@ object AppController {
             else -> "Рабочая стратегия не найдена. Проверьте интернет и включённые сервисы"
         }
         testSummary = summary
-        prefs.lastTestSummary = summary
+        prefs.lastTestSummary = listOf(summary, outcome.diagnosticSummary)
+            .filter { it.isNotBlank() }
+            .joinToString("\n")
         DiagnosticsLogger.event(
             "autotest.finished",
             "tested=" + outcome.tested +

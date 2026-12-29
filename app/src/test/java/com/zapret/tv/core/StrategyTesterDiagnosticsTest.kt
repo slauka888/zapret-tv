@@ -36,6 +36,15 @@ class StrategyTesterDiagnosticsTest {
     }
 
     @Test
+    fun youtubeCdnSummaryIsReadableWithoutOpeningDiagnosticLogs() {
+        assertEquals(
+            "YouTube CDN: HTTP 2/4, без HTTP-ответа 2; коды: 200×1, 404×1",
+            formatYoutubeCdnSummary(4, 2, mapOf(404 to 1, 200 to 1))
+        )
+        assertEquals("", formatYoutubeCdnSummary(0, 0, emptyMap()))
+    }
+
+    @Test
     fun googlevideoHostsAreDiagnosticOnlyAndClearlyLabeled() {
         assertEquals(true, isYoutubeCdnDiagnosticTarget("rr1---sn-4axm-n8vs.googlevideo.com"))
         assertEquals(true, isYoutubeCdnDiagnosticTarget("https://manifest.googlevideo.com/"))

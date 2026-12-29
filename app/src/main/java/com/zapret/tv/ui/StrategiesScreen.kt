@@ -116,7 +116,7 @@ class StrategiesScreen(activity: MainActivity) : BaseScreen(activity) {
 
         testDetail = text(activity, "", 12.5f, Pal.TEXT_DIM).apply {
             setMargins(0, activity.dp(9), 0, 0)
-            maxLines = 2
+            maxLines = 3
             ellipsize = TextUtils.TruncateAt.END
             setLineSpacing(0f, 1.1f)
         }
