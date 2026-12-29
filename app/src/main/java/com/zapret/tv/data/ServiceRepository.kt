@@ -283,13 +283,26 @@ class ServiceRepository(private val context: Context, private val prefs: Prefs) 
 
     private fun candidatesFor(service: ServiceDef): List<String> {
         val out = LinkedHashSet<String>()
-        for (s in service.curatedSites) {
-            val clean = s.trim()
-            if (clean.isNotEmpty()) out.add(clean)
+        if (service.id == "youtube") {
+            // Keep the meaningful YouTube 204 check first, then sample real video-CDN
+            // edge hosts early enough to survive the 12-probe autotest budget.
+            service.curatedSites.firstOrNull()?.trim()
+                ?.takeIf { it.isNotEmpty() }
+                ?.let(out::add)
+            loadSiteAsset("googlevideo").take(2).forEach(out::add)
+            for (s in service.curatedSites.drop(1)) {
+                val clean = s.trim()
+                if (clean.isNotEmpty()) out.add(clean)
+            }
+        } else {
+            for (s in service.curatedSites) {
+                val clean = s.trim()
+                if (clean.isNotEmpty()) out.add(clean)
+            }
         }
         for (asset in service.siteAssets) {
             if (service.id == "youtube" && asset == "googlevideo") {
-                // Curated targets are more reliable than random edge hosts.
+                // The two representative CDN probes were already placed near the front.
                 continue
             }
             for (s in loadSiteAsset(asset)) out.add(s)
