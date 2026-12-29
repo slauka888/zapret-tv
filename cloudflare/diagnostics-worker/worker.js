@@ -44,6 +44,30 @@ function toBase64(bytes) {
   return btoa(binary);
 }
 
+async function readLimited(request, maxBytes) {
+  const reader = request.body && request.body.getReader();
+  if (!reader) return new Uint8Array();
+  const chunks = [];
+  let total = 0;
+  while (true) {
+    const part = await reader.read();
+    if (part.done) break;
+    total += part.value.byteLength;
+    if (total > maxBytes) {
+      try { await reader.cancel(); } catch (_) {}
+      return null;
+    }
+    chunks.push(part.value);
+  }
+  const result = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    result.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return result;
+}
+
 function constantTimeEqual(left, right) {
   if (typeof left !== "string" || typeof right !== "string" || left.length !== right.length) return false;
   let diff = 0;
@@ -112,9 +136,16 @@ export class DiagnosticsRegistry {
     const declaredLength = Number(request.headers.get("content-length") || "0");
     if (declaredLength > 4096) return jsonResponse({ ok: false, error: "request_too_large" }, 413);
 
+    let pairBytes;
+    try {
+      pairBytes = await readLimited(request, 4096);
+    } catch (_) {
+      return jsonResponse({ ok: false, error: "invalid_json" }, 400);
+    }
+    if (pairBytes === null) return jsonResponse({ ok: false, error: "request_too_large" }, 413);
     let input;
     try {
-      input = await request.json();
+      input = JSON.parse(new TextDecoder().decode(pairBytes));
     } catch (_) {
       return jsonResponse({ ok: false, error: "invalid_json" }, 400);
     }
@@ -145,6 +176,14 @@ export class DiagnosticsRegistry {
         if (existing.publicKey === publicKeyText) return { status: 200, body: { ok: true, deviceId } };
         return { status: 409, body: { ok: false, error: "device_conflict" } };
       }
+
+      const globalAttemptKey = "pair-attempts:global";
+      const globalAttempts = (await txn.get(globalAttemptKey) || []).filter(at => now - at < PAIR_WINDOW_MS);
+      if (globalAttempts.length >= 20) {
+        return { status: 429, body: { ok: false, error: "pairing_rate_limited" } };
+      }
+      globalAttempts.push(now);
+      await txn.put(globalAttemptKey, globalAttempts);
 
       const attemptKey = "pair-attempts:" + ipHash;
       const attempts = (await txn.get(attemptKey) || []).filter(at => now - at < PAIR_WINDOW_MS);
@@ -189,13 +228,12 @@ export class DiagnosticsRegistry {
 
     let body;
     try {
-      body = new Uint8Array(await request.arrayBuffer());
+      body = await readLimited(request, MAX_REPORT_BYTES);
     } catch (_) {
       return jsonResponse({ ok: false, error: "invalid_body" }, 400);
     }
-    if (body.length === 0 || body.length > MAX_REPORT_BYTES) {
-      return jsonResponse({ ok: false, error: "report_too_large" }, 413);
-    }
+    if (body === null) return jsonResponse({ ok: false, error: "report_too_large" }, 413);
+    if (body.length === 0) return jsonResponse({ ok: false, error: "invalid_body" }, 400);
 
     const deviceId = request.headers.get("X-Zapret-Device") || "";
     const timestampText = request.headers.get("X-Zapret-Timestamp") || "";

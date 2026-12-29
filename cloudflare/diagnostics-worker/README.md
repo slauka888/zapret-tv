@@ -25,7 +25,7 @@ Example commands from this directory after wrangler login:
 
 Set the pairing-code secret and expiry before making the code available to the
 TV. The code is consumed atomically on first successful pairing. Failed attempts
-are limited to five per source IP per 15 minutes. Additional devices require a
+are limited to five per source IP and 20 attempts globally per 15 minutes. Additional devices require a
 new code; rotate PAIRING_CODE and update the expiry. Used codes cannot be reused.
 
 ## Protocol

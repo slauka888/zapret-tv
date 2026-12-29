@@ -154,3 +154,33 @@ test("rejects repeated upload signatures and applies a per-device hourly quota",
     globalThis.fetch = originalFetch;
   }
 });
+
+test("limits distributed pairing attempts with a global window", async () => {
+  const code = "123456789012";
+  const registry = makeRegistry({
+    PAIRING_CODE: code,
+    PAIRING_CODE_EXPIRES_AT: String(Math.floor(Date.now() / 1000) + 3600)
+  });
+  const pair = await crypto.subtle.generateKey(
+    { name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]
+  );
+  const publicKey = b64url(await crypto.subtle.exportKey("spki", pair.publicKey));
+  for (let i = 0; i < 20; i++) {
+    const response = await registry.fetch(new Request("https://registry/v1/pair", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "X-Client-IP-Hash": "source-" + i
+      },
+      body: JSON.stringify({ code: "000000000000", publicKey })
+    }));
+    assert.equal(response.status, 401);
+  }
+  const blocked = await registry.fetch(new Request("https://registry/v1/pair", {
+    method: "POST",
+    headers: { "content-type": "application/json", "X-Client-IP-Hash": "another-source" },
+    body: JSON.stringify({ code, publicKey })
+  }));
+  assert.equal(blocked.status, 429);
+  assert.equal((await blocked.json()).error, "pairing_rate_limited");
+});
