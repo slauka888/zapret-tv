@@ -554,8 +554,8 @@ object AppController {
         DiagnosticStore.record(appContext, "app", "autotest_finished", mapOf(
             "strategyId" to (outcome.bestId ?: "none"),
             "status" to if (outcome.cancelled) "cancelled" else if (outcome.anySuccess) "found" else "none",
-            "passed" to (testBest?.passed ?: 0).toString(),
-            "total" to (testBest?.total ?: 0).toString()
+            "passed" to (outcome.bestId?.let { strategies.results[it]?.passed } ?: 0).toString(),
+            "total" to (outcome.bestId?.let { strategies.results[it]?.total } ?: 0).toString()
         ))
         toast(summary)
         notifyNow()
