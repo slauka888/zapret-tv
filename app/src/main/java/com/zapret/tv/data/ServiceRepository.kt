@@ -165,8 +165,8 @@ class ServiceRepository(private val context: Context, private val prefs: Prefs) 
                 domains = (youtubeDomains + googleList.filter { it.contains("youtube") || it.contains("yt") || it.contains("ggpht") }).distinct(),
                 siteAssets = listOf("youtube", "googlevideo"),
                 curatedSites = listOf(
-                    "youtube.com", "youtu.be", "i.ytimg.com", "yt3.ggpht.com",
-                    "youtubei.googleapis.com", "www.youtube.com"
+                    "https://www.youtube.com/generate_204", "www.youtube.com",
+                    "youtube.com", "youtu.be", "i.ytimg.com", "youtubei.googleapis.com"
                 ),
                 priority = 100
             ),
