@@ -63,6 +63,13 @@ internal fun classifyProbeFailure(error: Throwable, phase: String): String {
 internal fun isHttpResponseReachable(statusCode: Int?): Boolean =
     statusCode != null && statusCode in 100..599
 
+/** A googlevideo root request diagnoses CDN transport, not playable video content. */
+internal fun isYoutubeCdnDiagnosticTarget(target: String): Boolean {
+    val normalized = target.trim().substringAfter("://", target.trim())
+    val host = normalized.substringBefore('/').substringBefore(':').trimEnd('.').lowercase()
+    return host == "googlevideo.com" || host.endsWith(".googlevideo.com")
+}
+
 internal fun isSuccessfulHttpProbe(statusCode: Int, declaredBytes: Long, downloadedBytes: Long): Boolean {
     if (statusCode !in 200..299) return false
     if (statusCode == 204 || statusCode == 205) return true
@@ -81,7 +88,8 @@ internal fun formatProbeTargetOutcome(
     passed: Boolean,
     httpStatus: Int?,
     failureKind: String,
-    outcome: String
+    outcome: String,
+    diagnosticOnly: Boolean = false
 ): String {
     val result = when {
         passed -> "ok"
@@ -89,7 +97,7 @@ internal fun formatProbeTargetOutcome(
         failureKind.isNotBlank() -> failureKind
         else -> outcome.ifBlank { "failed" }
     }
-    return "$index:$result"
+    return "$index:" + (if (diagnosticOnly) "cdn_" else "") + result
 }
 
 internal fun probeTargetScheme(target: String): String = when {
@@ -172,7 +180,7 @@ class StrategyTester(
                     "id=" + strategy.id + ";kind=" + classifyProbeFailure(t, "connect") +
                         ";exception=" + t.javaClass.simpleName
                 )
-                emptyResult(strategy.id, groups, targets.size, timeout)
+                emptyResult(strategy.id, groups, timeout)
             }
             if (cancelled.get() && result == null) {
                 wasCancelled = true
@@ -243,7 +251,7 @@ class StrategyTester(
             if (cancelled.get()) return null
             if (!ready) {
                 Log.d(TAG, "Proxy not ready for strategy " + strategy.id)
-                return emptyResult(strategy.id, groups, targets.size, timeout)
+                return emptyResult(strategy.id, groups, timeout)
             }
 
             Log.d(TAG, "Proxy ready; probing all " + targets.size + " targets concurrently")
@@ -256,6 +264,9 @@ class StrategyTester(
             for (group in groups) {
                 val groupAttempts = attempts.filter { it.target.serviceId == group.serviceId }
                 if (groupAttempts.isEmpty()) continue
+                val scoredAttempts = groupAttempts.filterNot {
+                    isYoutubeCdnDiagnosticTarget(it.target.url)
+                }
                 val failures = groupAttempts.filterNot { it.details.passed }
                 val failureCounts = failures.groupingBy { attempt ->
                     val p = attempt.details
@@ -278,7 +289,8 @@ class StrategyTester(
                         passed = attempt.details.passed,
                         httpStatus = attempt.details.httpStatus,
                         failureKind = attempt.details.failureKind,
-                        outcome = attempt.details.outcome
+                        outcome = attempt.details.outcome,
+                        diagnosticOnly = isYoutubeCdnDiagnosticTarget(attempt.target.url)
                     )
                 }.ifBlank { "none" }
                 val protocolCounts = groupAttempts.groupingBy { probeTargetScheme(it.target.url) }
@@ -291,10 +303,12 @@ class StrategyTester(
                     "autotest.probe.summary",
                     "strategy=" + strategy.id +
                         ";service=" + group.serviceId +
-                        ";passed=" + groupAttempts.count { it.details.passed } +
+                        ";passed=" + scoredAttempts.count { it.details.passed } +
+                        ";total=" + scoredAttempts.size +
+                        ";probeCount=" + groupAttempts.size +
+                        ";diagnosticOnly=" + (groupAttempts.size - scoredAttempts.size) +
                         ";httpResponses=" + groupAttempts.count { isHttpResponseReachable(it.details.httpStatus) } +
                         ";transportFailures=" + groupAttempts.count { !isHttpResponseReachable(it.details.httpStatus) } +
-                        ";total=" + groupAttempts.size +
                         ";failures=" + failureCounts +
                         ";failedTargetsSample=" + failedTargets +
                         ";targetOutcomes=" + targetOutcomes +
@@ -307,22 +321,29 @@ class StrategyTester(
             val serviceResults = LinkedHashMap<String, ServiceProbeSummary>()
             for (group in groups) {
                 val groupAttempts = attempts.filter { it.target.serviceId == group.serviceId }
-                val passed = groupAttempts.count { it.details.passed }
-                val latencies = groupAttempts.filter { it.details.passed }.map { it.details.latencyMs }
+                val scoredAttempts = groupAttempts.filterNot {
+                    isYoutubeCdnDiagnosticTarget(it.target.url)
+                }
+                val passed = scoredAttempts.count { it.details.passed }
+                val latencies = scoredAttempts.filter { it.details.passed }.map { it.details.latencyMs }
                 val avgMs = if (latencies.isEmpty()) timeout else latencies.average().toInt()
-                val quality = if (group.targets.isEmpty()) 0.0 else passed.toDouble() / group.targets.size
+                val quality = if (scoredAttempts.isEmpty()) 0.0 else passed.toDouble() / scoredAttempts.size
                 serviceResults[group.serviceId] = ServiceProbeSummary(
                     serviceName = group.serviceName,
                     passed = passed,
-                    total = group.targets.size,
+                    total = scoredAttempts.size,
                     avgMs = avgMs,
                     score = (quality * 1_000_000.0).toLong() - avgMs
                 )
             }
 
-            val passed = attempts.count { it.details.passed }
-            val successfulLatencies = attempts.filter { it.details.passed }.map { it.details.latencyMs }
+            val scoredAttempts = attempts.filterNot {
+                isYoutubeCdnDiagnosticTarget(it.target.url)
+            }
+            val passed = scoredAttempts.count { it.details.passed }
+            val successfulLatencies = scoredAttempts.filter { it.details.passed }.map { it.details.latencyMs }
             val avg = if (successfulLatencies.isEmpty()) timeout else successfulLatencies.average().toInt()
+            val scoredTotal = scoredAttempts.size
             val totalWeight = groups.sumOf { it.priority.coerceAtLeast(1) }.coerceAtLeast(1)
             val weightedQuality = groups.sumOf { group ->
                 val summary = serviceResults[group.serviceId]
@@ -333,14 +354,14 @@ class StrategyTester(
             val result = StrategyResult(
                 strategyId = strategy.id,
                 passed = passed,
-                total = targets.size,
+                total = scoredTotal,
                 avgMs = avg,
                 score = score,
                 updatedAt = System.currentTimeMillis(),
                 serviceResults = serviceResults
             )
-            Log.d(TAG, "Final strategy " + strategy.id + ": " + passed + "/" + targets.size +
-                " avgMs=" + avg + " score=" + score)
+            Log.d(TAG, "Final strategy " + strategy.id + ": " + passed + "/" + scoredTotal +
+                " scored probes (network probes=" + targets.size + ") avgMs=" + avg + " score=" + score)
             return result
         } catch (t: Throwable) {
             Log.e(TAG, "Exception during strategy " + strategy.id, t)
@@ -349,7 +370,7 @@ class StrategyTester(
                 "id=" + strategy.id + ";kind=" + classifyProbeFailure(t, "connect") +
                     ";exception=" + t.javaClass.simpleName
             )
-            return emptyResult(strategy.id, groups, targets.size, timeout)
+            return emptyResult(strategy.id, groups, timeout)
         } finally {
             session.stopAndJoin()
         }
@@ -358,22 +379,25 @@ class StrategyTester(
     private fun emptyResult(
         strategyId: String,
         groups: List<ServiceTestTargets>,
-        total: Int,
         timeout: Int
     ): StrategyResult {
         val byService = groups.associate { group ->
+            val scoredTotal = group.targets.count { !isYoutubeCdnDiagnosticTarget(it) }
             group.serviceId to ServiceProbeSummary(
                 serviceName = group.serviceName,
                 passed = 0,
-                total = group.targets.size,
+                total = scoredTotal,
                 avgMs = timeout,
                 score = -timeout.toLong()
             )
         }
+        val scoredTotal = groups.sumOf { group ->
+            group.targets.count { !isYoutubeCdnDiagnosticTarget(it) }
+        }
         return StrategyResult(
             strategyId = strategyId,
             passed = 0,
-            total = total,
+            total = scoredTotal,
             avgMs = timeout,
             score = 0L,
             updatedAt = System.currentTimeMillis(),
