@@ -36,6 +36,17 @@ class StrategyTesterDiagnosticsTest {
     }
 
     @Test
+    fun googlevideoHostsAreDiagnosticOnlyAndClearlyLabeled() {
+        assertEquals(true, isYoutubeCdnDiagnosticTarget("rr1---sn-4axm-n8vs.googlevideo.com"))
+        assertEquals(true, isYoutubeCdnDiagnosticTarget("https://manifest.googlevideo.com/"))
+        assertEquals(false, isYoutubeCdnDiagnosticTarget("youtube.com"))
+        assertEquals(
+            "2:cdn_http_404",
+            formatProbeTargetOutcome(2, false, 404, "http_status", "http_error", diagnosticOnly = true)
+        )
+    }
+
+    @Test
     fun anyHttpStatusMeansTransportReachedButNotNecessarilyServiceSuccess() {
         assertEquals(true, isHttpResponseReachable(404))
         assertEquals(true, isHttpResponseReachable(405))
