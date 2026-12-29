@@ -408,6 +408,7 @@ object AppController {
     }
 
     fun onVpnRunning() {
+        DiagnosticStore.record(appContext, "app", "vpn_running", mapOf("status" to "running"))
         mainHandler.post {
             if (vpnState == VpnState.STOPPING) return@post
             vpnState = VpnState.RUNNING
@@ -418,6 +419,9 @@ object AppController {
     }
 
     fun onVpnStopped(error: String?) {
+        DiagnosticStore.record(appContext, "app", "vpn_stopped", mapOf(
+            "status" to if (error == null) "stopped" else "error"
+        ))
         mainHandler.post {
             vpnState = VpnState.STOPPED
             vpnDetail = ""
@@ -502,6 +506,7 @@ object AppController {
     }
 
     private fun launchAutoTest() {
+        DiagnosticStore.record(appContext, "app", "autotest_started", mapOf("count" to strategies.enabledStrategiesList().size.toString()))
         testing = true
         pendingStartAfterStop = false
         testBest = null
@@ -546,6 +551,12 @@ object AppController {
         }
         testSummary = summary
         prefs.lastTestSummary = summary
+        DiagnosticStore.record(appContext, "app", "autotest_finished", mapOf(
+            "strategyId" to (outcome.bestId ?: "none"),
+            "status" to if (outcome.cancelled) "cancelled" else if (outcome.anySuccess) "found" else "none",
+            "passed" to (testBest?.passed ?: 0).toString(),
+            "total" to (testBest?.total ?: 0).toString()
+        ))
         toast(summary)
         notifyNow()
         val cb = pendingTestCompletion
