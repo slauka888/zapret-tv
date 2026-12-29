@@ -202,7 +202,7 @@ class UpdatesScreen(activity: MainActivity) : BaseScreen(activity) {
 
         content.addView(text(
             activity,
-            "Для установки APK разрешите Zapret TV установку неизвестных приложений (Настройки Android → Безопасность → Установка неизвестных приложений). Настройки, стратегии и свои сервисы сохраняются. Проверка и загрузка идут напрямую по HTTPS, установку вы подтверждаете сами.",
+            "Для установки APK разрешите Zapret TV установку неизвестных приложений (Настройки Android → Безопасность → Установка неизвестных приложений). Настройки, стратегии и свои сервисы сохраняются. Проверка и загрузка идут по HTTPS: при работающем локальном SOCKS используется он, иначе — прямое соединение. Установку вы подтверждаете сами.",
             11.5f, Pal.DIM
         ).apply {
             setMargins(activity.dp(4), activity.dp(12), activity.dp(4), activity.dp(8))
@@ -293,8 +293,14 @@ class UpdatesScreen(activity: MainActivity) : BaseScreen(activity) {
         val checking = AppController.updateChecking
 
         versionTitle.text = "Zapret TV ${BuildConfig.VERSION_NAME}"
-        versionMeta.text = "код ${BuildConfig.VERSION_CODE} • движок ByeDPI + hev-socks5-tunnel\n" +
-                "ABI: arm64-v8a / armeabi-v7a / x86_64 • minSdk 24 • targetSdk 34"
+        val shownVersionCode = if (BuildConfig.DEBUG) 100000 + BuildConfig.DEVELOPER_BUILD_NUMBER else BuildConfig.VERSION_CODE
+        val channel = if (BuildConfig.DEBUG) {
+            "DEVELOPER • CI #${BuildConfig.DEVELOPER_BUILD_NUMBER} • commit ${BuildConfig.BUILD_COMMIT}"
+        } else {
+            "STABLE • commit ${BuildConfig.BUILD_COMMIT}"
+        }
+        versionMeta.text = "код $shownVersionCode • $channel\n" +
+                "Движок ByeDPI + hev-socks5-tunnel • ABI: arm64-v8a / armeabi-v7a / x86_64"
         checkButton.text = if (checking) "Проверка обновлений…" else "Проверить обновления сейчас"
         summaryText.text = when {
             checking -> "Проверка источников и манифеста APK…"
