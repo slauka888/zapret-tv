@@ -299,43 +299,65 @@ class ServiceRepository(private val context: Context, private val prefs: Prefs) 
 
     fun targetCount(service: ServiceDef): Int = candidatesFor(service).size
 
-    /** Targets for the strategy test: enabled services, highest priority first. */
+    /** Targets for the strategy test, retaining the service that each target belongs to. */
     @Synchronized
-    fun testTargets(): List<String> {
-        val services = all()
-        val enabled = services.filter { isEnabled(it.id) }.sortedByDescending { it.priority }
-        val chosen = services.filter { it.id == "youtube" }
-        val pools = (enabled.ifEmpty { chosen }).map { cand -> LinkedHashSet(candidatesFor(cand)) }
-        val result = LinkedHashSet<String>()
+    fun testTargetGroups(): List<ServiceTestTargets> {
+        val catalog = all()
+        val enabled = catalog.filter { isEnabled(it.id) }.sortedByDescending { it.priority }
+        val selected = enabled.ifEmpty { catalog.filter { it.id == "youtube" } }
+        if (selected.isEmpty()) return listOf(
+            ServiceTestTargets("youtube", "YouTube", 100, listOf("youtube.com", "youtu.be", "i.ytimg.com"))
+        )
+
+        val seen = HashSet<String>()
+        val pools = selected.associateWith { service ->
+            candidatesFor(service).filter { seen.add(it) }.toMutableList()
+        }
+        val allocations = selected.associateWith { ArrayList<String>() }
         val maxTotal = 12
-        if (pools.isEmpty()) return listOf("youtube.com", "youtu.be", "i.ytimg.com")
-        // Primary (highest priority) service gets up to 6 probes, others 3 each.
-        for ((index, pool) in pools.withIndex()) {
+        var total = 0
+
+        // The highest-priority service gets up to six probes; other services get three.
+        for ((index, service) in selected.withIndex()) {
+            val pool = pools[service] ?: continue
             val take = if (index == 0) 6 else 3
-            val it = pool.iterator()
-            var n = 0
-            while (n < take && it.hasNext() && result.size < maxTotal) {
-                result.add(it.next())
-                it.remove()
-                n++
+            repeat(take) {
+                if (total < maxTotal && pool.isNotEmpty()) {
+                    allocations[service]?.add(pool.removeAt(0))
+                    total++
+                }
             }
         }
-        // Fill remaining slots round-robin.
+
+        // Fill remaining slots round-robin without losing service attribution.
         var added = true
-        while (added && result.size < maxTotal) {
+        while (added && total < maxTotal) {
             added = false
-            for (pool in pools) {
-                if (result.size >= maxTotal) break
-                val it = pool.iterator()
-                if (it.hasNext()) {
-                    result.add(it.next())
-                    it.remove()
+            for (service in selected) {
+                if (total >= maxTotal) break
+                val pool = pools[service] ?: continue
+                if (pool.isNotEmpty()) {
+                    allocations[service]?.add(pool.removeAt(0))
+                    total++
                     added = true
                 }
             }
         }
-        return result.toList()
+
+        return selected.mapNotNull { service ->
+            val targets = allocations[service].orEmpty()
+            if (targets.isEmpty()) null else ServiceTestTargets(
+                serviceId = service.id,
+                serviceName = service.name,
+                priority = service.priority,
+                targets = targets
+            )
+        }
     }
+
+    /** Flat compatibility view for screens and older callers. */
+    @Synchronized
+    fun testTargets(): List<String> = testTargetGroups().flatMap { it.targets }
 
     @Synchronized
     fun tagFor(host: String, ip: String): String {
