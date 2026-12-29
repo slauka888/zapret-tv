@@ -51,6 +51,11 @@ private data class ProbeResult(
     val failure: String = ""
 )
 
+/** A server response is reachable, but only 2xx + content (or 204/205) passes a probe. */
+internal fun isSuccessfulHttpProbe(statusCode: Int, downloadedBytes: Long): Boolean =
+    statusCode == 204 || statusCode == 205 ||
+        (statusCode in 200..299 && downloadedBytes > 0L)
+
 /**
  * Runs each enabled ByeDPI strategy through a temporary local SOCKS5 proxy.
  *
@@ -268,7 +273,7 @@ class StrategyTester(
                     val count = input.read(buffer, 0, buffer.size)
                     count.coerceAtLeast(0).toLong()
                 }
-                val ok = bytes > 0L
+                val ok = isSuccessfulHttpProbe(status, bytes)
                 recordProbe(index, ok, status, bytes, elapsed, if (ok) "" else "empty_body")
                 ProbeResult(index, ok, elapsed, status, bytes, if (ok) "" else "empty_body")
             } else {
