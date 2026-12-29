@@ -212,6 +212,7 @@ class ZapretVpnService : VpnService() {
 
     private fun doStart() {
         Log.d(TAG, "doStart() entered. proxyOnly=${AppController.prefs.proxyOnly} blockQuic=${AppController.prefs.blockQuic}")
+        DiagnosticStore.record(this, "vpn", "start_requested", mapOf("phase" to "start"))
         try {
             if (isStopRequested()) throw StartAbort(null)
             val strategy = AppController.strategies.selected()
@@ -226,6 +227,7 @@ class ZapretVpnService : VpnService() {
             session.start()
             val ready = session.awaitReady(PROXY_PORT, 5500L, cancelled = { isStopRequested() })
             Log.d(TAG, "Proxy ready=$ready")
+            DiagnosticStore.record(this, "vpn", "byedpi_proxy_ready", mapOf("status" to ready.toString()))
             if (!ready) {
                 if (isStopRequested()) throw StartAbort(null)
                 throw StartAbort("Прокси ByeDPI не запустился. Проверьте выбранную стратегию")
@@ -238,6 +240,7 @@ class ZapretVpnService : VpnService() {
                 val tunFd = buildVpnInterface()
                 synchronized(lock) { tun = tunFd }
                 Log.d(TAG, "TUN interface created, fd=${tunFd.fd}")
+                DiagnosticStore.record(this, "vpn", "tun_established", mapOf("phase" to "ready"))
 
                 tunnelExit = null
                 val blockQuic = AppController.prefs.blockQuic
@@ -282,12 +285,18 @@ class ZapretVpnService : VpnService() {
                 startAfterStop = false
             }
             AppController.onVpnRunning()
+            DiagnosticStore.record(this, "vpn", "service_running", mapOf(
+                "enabled" to AppController.prefs.blockQuic.toString(),
+                "status" to "running"
+            ))
             Log.d(TAG, "VPN/TUN started successfully. proxyOnly=$proxyOnly blockQuic=${AppController.prefs.blockQuic}")
             updateNotification(if (proxyOnly) "Прокси активен • ${strategy.name}" else "Обход активен • ${strategy.name}")
         } catch (abort: StartAbort) {
+            DiagnosticStore.record(this, "vpn", "start_aborted", mapOf("phase" to "aborted"))
             cleanupEngine()
             afterCleanup(abort.userMessage)
         } catch (t: Throwable) {
+            DiagnosticStore.record(this, "vpn", "start_error", mapOf("exception" to t.javaClass.simpleName))
             Log.e(TAG, "Engine start failed", t)
             val message = t.message ?: t.javaClass.simpleName
             cleanupEngine()
