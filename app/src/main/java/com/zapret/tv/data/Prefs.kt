@@ -12,7 +12,7 @@ class Prefs(context: Context) {
             "https://api.github.com/repos/slauka888/zapret-tv/releases?per_page=20"
     }
 
-    private val sp    private val sp: SharedPreferences = context.getSharedPreferences("zapret_tv", Context.MODE_PRIVATE)
+    private val sp: SharedPreferences = context.getSharedPreferences("zapret_tv", Context.MODE_PRIVATE)
 
     var selectedStrategy: String
         get() = sp.getString("strategy", "flowseal") ?: "flowseal"
