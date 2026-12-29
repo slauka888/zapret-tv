@@ -11,6 +11,7 @@ import android.widget.FrameLayout
 import android.widget.TextView
 import com.zapret.tv.core.AppController
 import com.zapret.tv.core.isSuccessfulHttpProbe
+import com.zapret.tv.core.isYoutubeCdnDiagnosticTarget
 import com.zapret.tv.core.TrafficStore
 import com.zapret.tv.data.ServiceRepository
 import com.zapret.tv.data.StrategyRepository
