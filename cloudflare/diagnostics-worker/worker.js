@@ -182,29 +182,29 @@ export class DiagnosticsRegistry {
     const now = Date.now();
     const pairingExpiresAt = Number(this.env.PAIRING_CODE_EXPIRES_AT || "0") * 1000;
 
-    const outcome = await this.ctx.storage.transaction(async txn => {
+    const outcome = await this.ctx.storage.transaction(async () => {
       const deviceKey = "device:" + deviceId;
-      const existing = await txn.get(deviceKey);
+      const existing = await this.ctx.storage.get(deviceKey);
       if (existing) {
         if (existing.publicKey === publicKeyText) return { status: 200, body: { ok: true, deviceId } };
         return { status: 409, body: { ok: false, error: "device_conflict" } };
       }
 
       const globalAttemptKey = "pair-attempts:global";
-      const globalAttempts = (await txn.get(globalAttemptKey) || []).filter(at => now - at < PAIR_WINDOW_MS);
+      const globalAttempts = (await this.ctx.storage.get(globalAttemptKey) || []).filter(at => now - at < PAIR_WINDOW_MS);
       if (globalAttempts.length >= 20) {
         return { status: 429, body: { ok: false, error: "pairing_rate_limited" } };
       }
       globalAttempts.push(now);
-      await txn.put(globalAttemptKey, globalAttempts);
+      await this.ctx.storage.put(globalAttemptKey, globalAttempts);
 
       const attemptKey = "pair-attempts:" + ipHash;
-      const attempts = (await txn.get(attemptKey) || []).filter(at => now - at < PAIR_WINDOW_MS);
+      const attempts = (await this.ctx.storage.get(attemptKey) || []).filter(at => now - at < PAIR_WINDOW_MS);
       if (attempts.length >= MAX_PAIR_ATTEMPTS) {
         return { status: 429, body: { ok: false, error: "pairing_rate_limited" } };
       }
       attempts.push(now);
-      await txn.put(attemptKey, attempts);
+      await this.ctx.storage.put(attemptKey, attempts);
 
       if (!this.env.PAIRING_CODE || !Number.isFinite(pairingExpiresAt) || now > pairingExpiresAt) {
         return { status: 410, body: { ok: false, error: "pairing_code_invalid" } };
@@ -212,19 +212,19 @@ export class DiagnosticsRegistry {
       if (!constantTimeEqual(code, this.env.PAIRING_CODE)) {
         return { status: 401, body: { ok: false, error: "pairing_code_invalid" } };
       }
-      if (await txn.get("pairing-used:" + codeHash)) {
+      if (await this.ctx.storage.get("pairing-used:" + codeHash)) {
         return { status: 409, body: { ok: false, error: "pairing_code_used" } };
       }
 
-      await txn.put("pairing-used:" + codeHash, { usedAt: now, deviceId });
-      await txn.put(deviceKey, {
+      await this.ctx.storage.put("pairing-used:" + codeHash, { usedAt: now, deviceId });
+      await this.ctx.storage.put(deviceKey, {
         publicKey: publicKeyText,
         pairedAt: now,
         uploadWindowStart: 0,
         uploadCount: 0,
         nonces: []
       });
-      await txn.delete(attemptKey);
+      await this.ctx.storage.delete(attemptKey);
       return { status: 200, body: { ok: true, deviceId } };
     });
     return jsonResponse(outcome.body, outcome.status);
@@ -315,8 +315,8 @@ export class DiagnosticsRegistry {
     }
 
     const now = Date.now();
-    const uploadGate = await this.ctx.storage.transaction(async txn => {
-      const current = await txn.get(deviceKey);
+    const uploadGate = await this.ctx.storage.transaction(async () => {
+      const current = await this.ctx.storage.get(deviceKey);
       if (!current || current.publicKey !== device.publicKey) return { error: "device_not_registered", status: 401 };
       const windowStart = Math.floor(now / UPLOAD_WINDOW_MS) * UPLOAD_WINDOW_MS;
       const count = current.uploadWindowStart === windowStart ? current.uploadCount : 0;
@@ -327,7 +327,7 @@ export class DiagnosticsRegistry {
       current.uploadWindowStart = windowStart;
       current.uploadCount = count + 1;
       current.nonces = nonces.slice(-128);
-      await txn.put(deviceKey, current);
+      await this.ctx.storage.put(deviceKey, current);
       return { ok: true };
     });
     if (!uploadGate.ok) {

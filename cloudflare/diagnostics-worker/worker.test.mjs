@@ -7,7 +7,7 @@ class MemoryStorage {
   async get(key) { return this.values.get(key); }
   async put(key, value) { this.values.set(key, structuredClone(value)); }
   async delete(key) { return this.values.delete(key); }
-  async transaction(callback) { return callback(this); }
+  async transaction(callback) { return callback(); }
 }
 const makeRegistry = env => new DiagnosticsRegistry({ storage: new MemoryStorage() }, env);
 const validReport = () => ({
