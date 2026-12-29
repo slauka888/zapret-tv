@@ -639,12 +639,13 @@ class SettingsScreen(activity: MainActivity) : BaseScreen(activity) {
 
     /** Address for SmartTube on this same TV; LAN address is only for the explicit shared-proxy mode. */
     private fun smartTubeProxyAddress(): String {
-        val p = AppController.prefs
-        return when {
-            p.proxyMode -> "127.0.0.1:" + p.proxyPort
-            !p.proxyOnly -> "127.0.0.1:" + ZapretVpnService.PROXY_PORT
-            else -> lanIpPort()
+        // SmartTube runs on this same TV, so loopback is correct for both VPN and local proxy.
+        val port = if (AppController.prefs.proxyMode) {
+            AppController.prefs.proxyPort
+        } else {
+            ZapretVpnService.PROXY_PORT
         }
+        return "127.0.0.1:" + port
     }
 
     /** LAN-IP + port is only needed when the proxy is bound on all interfaces. */
