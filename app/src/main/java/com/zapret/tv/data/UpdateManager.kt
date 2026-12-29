@@ -12,6 +12,7 @@ import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.InetSocketAddress
 import java.net.Proxy
+import java.net.Socket
 import java.net.URL
 import java.security.MessageDigest
 
@@ -102,11 +103,17 @@ class UpdateManager(
     val apkFile: File get() = File(updatesDir, "update.apk")
     val smartTubeApkFile: File get() = File(updatesDir, "smarttube.apk")
 
-    /** SOCKS5-прокси ByeDPI (Вариант А), если режим прокси включён. Иначе NO_PROXY. */
+    /**
+     * Use the local SOCKS5 proxy only while it is actually listening.
+     * The update screen must remain usable when Proxy mode is selected but stopped.
+     */
     private fun socketProxy(): Proxy {
-        return if (prefs.proxyMode) {
-            Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", prefs.proxyPort))
-        } else {
+        if (!prefs.proxyMode) return Proxy.NO_PROXY
+        val address = InetSocketAddress("127.0.0.1", prefs.proxyPort)
+        return try {
+            Socket().use { it.connect(address, 200) }
+            Proxy(Proxy.Type.SOCKS, address)
+        } catch (_: Exception) {
             Proxy.NO_PROXY
         }
     }
