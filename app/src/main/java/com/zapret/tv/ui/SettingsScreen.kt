@@ -150,6 +150,7 @@ class SettingsScreen(activity: MainActivity) : BaseScreen(activity) {
             "На ТВ с малым объёмом RAM система может выгружать VpnService при запуске плеера. Исключите Zapret TV из оптимизации батареи, чтобы обход не отключался при открытии YouTube.",
             11.5f
         ) { requestBatteryExemption() }
+        batteryValue = valueViewOf(batteryRow)
         content.addView(batteryRow)
 
         // ------------------------------------------------------------ support
