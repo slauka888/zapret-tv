@@ -18,6 +18,7 @@ import android.util.Log
 import com.zapret.tv.MainActivity
 import com.zapret.tv.R
 import com.zapret.tv.core.AppController
+import com.zapret.tv.core.DiagnosticsLogger
 import com.zapret.tv.core.NativeEngine
 import com.zapret.tv.core.ProxySession
 import java.util.concurrent.Executors
@@ -211,6 +212,12 @@ class ZapretVpnService : VpnService() {
 
     private fun doStart() {
         Log.d(TAG, "doStart() entered. proxyOnly=${AppController.prefs.proxyOnly} blockQuic=${AppController.prefs.blockQuic}")
+        DiagnosticsLogger.event(
+            "vpn.start.begin",
+            "proxyOnly=" + AppController.prefs.proxyOnly +
+                ";blockQuic=" + AppController.prefs.blockQuic +
+                ";strategy=" + AppController.strategies.selected().id
+        )
         try {
             if (isStopRequested()) throw StartAbort(null)
             val strategy = AppController.strategies.selected()
@@ -226,9 +233,11 @@ class ZapretVpnService : VpnService() {
             val ready = session.awaitReady(PROXY_PORT, 5500L, cancelled = { isStopRequested() })
             Log.d(TAG, "Proxy ready=$ready")
             if (!ready) {
+                DiagnosticsLogger.event("vpn.proxy.failed", "cancelled=" + isStopRequested())
                 if (isStopRequested()) throw StartAbort(null)
                 throw StartAbort("Прокси ByeDPI не запустился. Проверьте выбранную стратегию")
             }
+            DiagnosticsLogger.event("vpn.proxy.ready", "port=" + PROXY_PORT)
             if (isStopRequested()) throw StartAbort(null)
 
             if (!proxyOnly) {
@@ -240,6 +249,10 @@ class ZapretVpnService : VpnService() {
 
                 tunnelExit = null
                 val useIcmp = AppController.prefs.blockQuic
+                DiagnosticsLogger.event(
+                    "vpn.tun.established",
+                    "ipv6=" + AppController.prefs.ipv6 + ";quicBlock=" + useIcmp
+                )
                 val tt = Thread({
                     val rc = if (useIcmp) {
                         Log.d(TAG, "Starting IcmpTunnelProxy (ICMP+DoH)...")
@@ -258,6 +271,7 @@ class ZapretVpnService : VpnService() {
                         }
                     }
                     Log.d(TAG, "hev tunnel exited with code $rc")
+                    DiagnosticsLogger.event("vpn.tunnel.exited", "code=" + rc)
                     tunnelExit = rc
                     onTunnelThreadExited(rc)
                 }, "zapret-tunnel")
@@ -281,11 +295,13 @@ class ZapretVpnService : VpnService() {
             Log.d(TAG, "VPN/TUN started successfully. proxyOnly=$proxyOnly blockQuic=${AppController.prefs.blockQuic}")
             updateNotification(if (proxyOnly) "Прокси активен • ${strategy.name}" else "Обход активен • ${strategy.name}")
         } catch (abort: StartAbort) {
+            DiagnosticsLogger.event("vpn.start.aborted", abort.userMessage ?: "cancelled")
             cleanupEngine()
             afterCleanup(abort.userMessage)
         } catch (t: Throwable) {
             Log.e(TAG, "Engine start failed", t)
             val message = t.message ?: t.javaClass.simpleName
+            DiagnosticsLogger.event("vpn.start.failed", message)
             cleanupEngine()
             afterCleanup("Ошибка запуска: $message")
         }
@@ -367,6 +383,7 @@ class ZapretVpnService : VpnService() {
 
     /** Release native resources. Must run on the worker executor (or a cleanup thread). */
     private fun cleanupEngine() {
+        DiagnosticsLogger.event("vpn.cleanup.begin")
         Log.d(TAG, "cleanupEngine() called")
         try { synchronized(lock) { icmpProxy?.stop(); icmpProxy = null } } catch (_: Throwable) {}
         try { NativeEngine.nativeStopTunnel() } catch (_: Throwable) {}
@@ -390,6 +407,7 @@ class ZapretVpnService : VpnService() {
             phase = "IDLE"
             stopRequested = false
         }
+        DiagnosticsLogger.event("vpn.cleanup.finished")
         Log.d(TAG, "cleanupEngine() done. phase=IDLE")
     }
 
