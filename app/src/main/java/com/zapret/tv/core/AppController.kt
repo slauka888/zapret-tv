@@ -9,6 +9,7 @@ import com.zapret.tv.data.StrategyRepository
 import com.zapret.tv.data.StrategyResult
 import com.zapret.tv.data.UpdateManager
 import com.zapret.tv.data.UpdateReport
+import com.zapret.tv.core.DiagnosticsLogger
 import com.zapret.tv.services.ZapretVpnService
 import android.util.Log
 import java.util.concurrent.CopyOnWriteArraySet
@@ -234,6 +235,7 @@ object AppController {
                 return@post
             }
             if (proxyState == ProxyState.STOPPED) {
+                DiagnosticsLogger.event("proxy.start.requested")
                 proxyStartCancel.set(false)
                 proxyError = null
                 proxyState = ProxyState.STARTING
@@ -299,6 +301,7 @@ object AppController {
                 return
             }
             val strategy = strategies.selected()
+            DiagnosticsLogger.event("proxy.starting", "strategy=" + strategy.id)
             val port = prefs.proxyPort
             val args = strategies.resolveArgs(strategy, port, "127.0.0.1")
             Log.d(TAG, "Starting ByeDPI proxy: port=" + port + " args=" + args)
@@ -322,6 +325,7 @@ object AppController {
             proxyState = ProxyState.RUNNING
             proxyDetail = ""
             proxyError = null
+            DiagnosticsLogger.event("proxy.ready", "port=" + port)
             notifyNow()
             Log.d(TAG, "SOCKS5 proxy ready on 127.0.0.1:" + port)
         } catch (t: Throwable) {
@@ -352,6 +356,7 @@ object AppController {
         proxyState = ProxyState.STOPPED
         proxyDetail = ""
         proxyError = null
+        DiagnosticsLogger.event("proxy.stopped")
         notifyNow()
         Log.d(TAG, "SOCKS5 proxy stopped")
         mainHandler.post {
@@ -380,6 +385,7 @@ object AppController {
             proxyState = ProxyState.STOPPED
             proxyDetail = ""
             proxyError = error
+            DiagnosticsLogger.event("proxy.exited", "hasError=" + (error != null))
             if (error != null) toast(error)
             notifyNow()
             if (pendingStartAfterStop && !testing && proxyState == ProxyState.STOPPED) {
@@ -437,6 +443,7 @@ object AppController {
 
     // Called by ZapretVpnService (any thread)
     fun onVpnStarting() {
+        DiagnosticsLogger.event("vpn.starting")
         mainHandler.post {
             if (vpnState == VpnState.STOPPED || vpnState == VpnState.STARTING) {
                 vpnState = VpnState.STARTING
@@ -447,6 +454,7 @@ object AppController {
     }
 
     fun onVpnDetail(text: String) {
+        DiagnosticsLogger.event("vpn.detail", text)
         mainHandler.post {
             if (vpnState == VpnState.STARTING || vpnState == VpnState.RUNNING) {
                 vpnDetail = text
@@ -456,6 +464,7 @@ object AppController {
     }
 
     fun onVpnRunning() {
+        DiagnosticsLogger.event("vpn.running")
         mainHandler.post {
             if (vpnState == VpnState.STOPPING) return@post
             vpnState = VpnState.RUNNING
@@ -466,6 +475,7 @@ object AppController {
     }
 
     fun onVpnStopped(error: String?) {
+        DiagnosticsLogger.event("vpn.stopped", "hasError=" + (error != null) + ";detail=" + (error ?: "none"))
         mainHandler.post {
             vpnState = VpnState.STOPPED
             vpnDetail = ""
@@ -499,6 +509,13 @@ object AppController {
     }
 
     fun onTelemetryEvent(obj: org.json.JSONObject) {
+        // Only event type/state and numeric DPI reason are logged; never pass host/IP/SNI.
+        DiagnosticsLogger.event(
+            "traffic.event",
+            "type=" + obj.optString("t") +
+                ";state=" + obj.optString("st") +
+                ";reason=" + obj.optInt("r")
+        )
         traffic.onEvent(obj)
         notifyThrottled()
     }
@@ -520,6 +537,10 @@ object AppController {
             completion?.invoke()
             return
         }
+        DiagnosticsLogger.event(
+            "autotest.requested",
+            "restartAfter=" + restartAfter + ";vpnState=" + vpnState.name + ";proxyState=" + proxyState.name
+        )
         pendingTestCompletion = completion
         testRestartAfter = restartAfter && (vpnState == VpnState.RUNNING || vpnState == VpnState.STARTING)
         testRestartAfterProxy = restartAfter && (proxyState == ProxyState.RUNNING || proxyState == ProxyState.STARTING)
@@ -566,6 +587,11 @@ object AppController {
     }
 
     private fun launchAutoTest() {
+        DiagnosticsLogger.event(
+            "autotest.started",
+            "strategies=" + strategies.enabledStrategiesList().size +
+                ";targets=" + services.testTargets().size
+        )
         testing = true
         pendingStartAfterStop = false
         testBest = null
@@ -593,6 +619,12 @@ object AppController {
     }
 
     private fun finishAutoTest(outcome: TestOutcome) {
+        DiagnosticsLogger.event(
+            "autotest.finished",
+            "tested=" + outcome.tested +
+                ";bestFound=" + (outcome.bestId != null) +
+                ";cancelled=" + outcome.cancelled
+        )
         testing = false
         testProgress = null
         testBest = null
