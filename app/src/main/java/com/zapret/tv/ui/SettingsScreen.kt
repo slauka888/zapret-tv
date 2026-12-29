@@ -269,7 +269,7 @@ class SettingsScreen(activity: MainActivity) : BaseScreen(activity) {
         ).apply { setMargins(0, activity.dp(4), 0, 0) })
         about.addView(text(
             activity,
-            "Пакет: com.zapret.tv • без root • VpnService + локальный SOCKS5\n" +
+            "Пакет: ${BuildConfig.APPLICATION_ID} • без root • VpnService + локальный SOCKS5\n" +
                     "Движок обхода: ByeDPI (лицензия MIT) + hev-socks5-tunnel (GPL-3.0)\n" +
                     "ABI: arm64-v8a, armeabi-v7a, x86_64 • minSdk 24, targetSdk 34\n" +
                     "Списки доменов: Flowseal/zapret-discord-youtube\n" +
