@@ -243,6 +243,16 @@ class SettingsScreen(activity: MainActivity) : BaseScreen(activity) {
         ) { editUrl("URL манифеста APK", apkUrlRow, "", isApkManifest = true) }
         apkUrlValue = valueViewOf(apkUrlRow)
         content.addView(apkUrlRow)
+        content.addView(rowCard(
+            "Вернуть источник APK по умолчанию",
+            if (BuildConfig.DEBUG) "Developer" else "Stable",
+            "Сбросить сохранённый URL и восстановить правильный канал для этой версии приложения.",
+            11f
+        ) {
+            AppController.prefs.resetApkManifestUrlToDefault()
+            AppController.toast(if (BuildConfig.DEBUG) "Источник Developer восстановлен" else "Источник Stable восстановлен")
+            refresh()
+        })
 
         // ------------------------------------------------------------ about
         content.addView(sectionTitle("О ПРИЛОЖЕНИИ", top = 14, bottom = 8))
