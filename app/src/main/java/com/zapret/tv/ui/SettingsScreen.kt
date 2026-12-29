@@ -56,6 +56,7 @@ class SettingsScreen(activity: MainActivity) : BaseScreen(activity) {
     private lateinit var sitesUrlRow: LinearLayout
     private lateinit var apkUrlRow: LinearLayout
     private lateinit var batteryRow: LinearLayout
+    private lateinit var diagnosticsRow: LinearLayout
     private lateinit var resetRow: LinearLayout
     private lateinit var proxyOnlyRow: LinearLayout
 
@@ -148,6 +149,15 @@ class SettingsScreen(activity: MainActivity) : BaseScreen(activity) {
         ) { confirmResetTests() }
         content.addView(resetRow)
 
+        // ------------------------------------------------------------ diagnostics
+        content.addView(sectionTitle("ДИАГНОСТИКА", top = 14, bottom = 8))
+        diagnosticsRow = rowCard(
+            "Экспорт диагностического архива", "ZIP",
+            "Создать архив для разбора проблем. Сетевые адреса, домены, DNS-запросы, URL и содержимое пакетов не записываются. Архив никуда не отправляется автоматически.",
+            11.5f
+        ) { activity.shareDiagnostics() }
+        content.addView(diagnosticsRow)
+
         // ------------------------------------------------------------ energy
         content.addView(sectionTitle("ЭНЕРГИЯ", top = 14, bottom = 8))
         batteryRow = rowCard(
@@ -211,7 +221,7 @@ class SettingsScreen(activity: MainActivity) : BaseScreen(activity) {
 
         strategiesUrlRow = rowCard(
             "Список стратегий (URL)", "",
-            "По умолчанию:\n${UpdateManager.DEFAULT_STRATEGIES_URL}\nПодходит сырой список ByeDPIAndroid или JSON {\"sni\":\"…\",\"strategies\":[{id,name,args,note}]}. Пусто — по умолчанию.",
+            "По умолчанию:\n${UpdateManager.DEFAULT_STRATEGIES_URL}\nПодходит сырой список ByeByeDPI или JSON {\"sni\":\"…\",\"strategies\":[{id,name,args,note}]}. Пусто — по умолчанию.",
             11f
         ) { editUrl("URL списка стратегий", strategiesUrlRow, UpdateManager.DEFAULT_STRATEGIES_URL, isApkManifest = false) }
         strategiesUrlValue = valueViewOf(strategiesUrlRow)
