@@ -64,3 +64,24 @@ Chat context can be lost and documentation snapshots can become stale. Handoff p
 **Consequences:** What must future contributors preserve, test, or migrate?
 
 **Status:** Accepted / Superseded / Rejected.
+
+## 2026-12-29 — Developer diagnostics upload uses one-time device pairing
+
+**Decision**
+- Only the Developer application ID com.zapret.tv.debug exposes report upload. Stable has no upload UI and a blank endpoint.
+- The first upload requires a short-lived, one-time pairing code. The Android app generates a P-256 key pair in Android Keystore; only the public key is registered.
+- Every upload is signed over a timestamp, nonce and SHA-256 report digest. The Cloudflare Durable Object checks the signature, replay window, one-time pairing consumption and per-device quotas.
+- The Worker writes only into the private repository slauka888/zapret-diagnoz.
+- The GitHub fine-grained token is a Worker secret with access to that repository only; it is never embedded in the APK.
+- The report is user-initiated and sanitized both in the app and at the Worker boundary.
+
+**Reason**
+The ChatGPT GitHub connection does not provide runtime credentials to an installed Android app. A static secret embedded in an APK can be extracted. Per-install keys in Android Keystore and short-lived pairing reduce the risk of unauthorized uploads without placing GitHub credentials on the TV.
+
+**Consequences**
+- Worker deployment is incomplete until a repo-scoped GitHub token, one-time pairing code and expiry are configured as Worker secrets/variables.
+- The one-time code is consumed atomically; additional devices need a newly provisioned code.
+- Revoke a device by deleting its device record from the Durable Object storage. Rotate the Worker GitHub token when it expires or is revoked.
+- Do not merge the Draft PR or publish Stable as part of this work.
+
+**Status:** Accepted for Developer channel.

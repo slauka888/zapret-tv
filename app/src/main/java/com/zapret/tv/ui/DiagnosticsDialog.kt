@@ -2,101 +2,124 @@ package com.zapret.tv.ui
 
 import android.app.Activity
 import android.app.AlertDialog
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
-import android.content.Intent
-import android.graphics.Bitmap
-import android.graphics.Color
+import android.app.ProgressDialog
+import android.text.InputFilter
+import android.text.InputType
 import android.view.Gravity
-import android.widget.ImageView
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
-import android.widget.Toast
-import com.google.zxing.BarcodeFormat
-import com.google.zxing.EncodeHintType
-import com.google.zxing.qrcode.QRCodeWriter
-import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
+import com.zapret.tv.BuildConfig
 import com.zapret.tv.core.DiagnosticReport
+import com.zapret.tv.core.DiagnosticsUploader
 
 internal object DiagnosticsDialog {
     fun show(activity: Activity) {
-        val fullReport = DiagnosticReport.full(activity)
-        val qrPayload = DiagnosticReport.qrPayload(activity)
-        val bitmap = createQr(qrPayload)
+        if (!BuildConfig.DEBUG ||
+            BuildConfig.APPLICATION_ID != "com.zapret.tv.debug" ||
+            BuildConfig.DIAGNOSTICS_UPLOAD_URL.isBlank()
+        ) return
 
+        val uploader = DiagnosticsUploader(activity.applicationContext)
+        if (uploader.isPaired()) upload(activity, uploader, null)
+        else requestPairingCode(activity, uploader)
+    }
+
+    private fun requestPairingCode(activity: Activity, uploader: DiagnosticsUploader) {
+        val input = EditText(activity).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER
+            filters = arrayOf(InputFilter.LengthFilter(12))
+            hint = "12 цифр"
+            textSize = 20f
+            gravity = Gravity.CENTER
+            setSingleLine(true)
+            requestFocus()
+        }
         val content = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(activity.dp(18), activity.dp(10), activity.dp(18), activity.dp(8))
+            setPadding(activity.dp(24), activity.dp(8), activity.dp(24), activity.dp(8))
+            addView(TextView(activity).apply {
+                text = "Введите одноразовый код, выданный для привязки этого телевизора. Код используется только один раз. После сопряжения отправка отчётов будет выполняться одной кнопкой."
+                textSize = 15f
+                setPadding(0, 0, 0, activity.dp(12))
+            })
+            addView(input)
         }
-        val image = ImageView(activity).apply {
-            setImageBitmap(bitmap)
-            scaleType = ImageView.ScaleType.FIT_CENTER
-            adjustViewBounds = true
-            contentDescription = "QR-код краткой диагностики Zapret TV"
-        }
-        content.addView(image, LinearLayout.LayoutParams(activity.dp(360), activity.dp(360)))
-        content.addView(TextView(activity).apply {
-            text = "Отсканируйте QR-код телефоном и отправьте распознанный текст в чат.\n" +
-                "Для полного отчёта нажмите «Поделиться» и выберите ChatGPT."
-            textSize = 14f
-            setTextColor(Color.DKGRAY)
-            gravity = Gravity.CENTER
-            setPadding(activity.dp(8), activity.dp(8), activity.dp(8), activity.dp(8))
-        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-
-        AlertDialog.Builder(activity)
-            .setTitle("Диагностика Zapret TV")
+        val dialog = AlertDialog.Builder(activity)
+            .setTitle("Первое подключение диагностики")
             .setView(content)
-            .setPositiveButton("Поделиться полным отчётом") { _, _ -> share(activity, fullReport) }
-            .setNeutralButton("Копировать QR-текст") { _, _ ->
-                try {
-                    val clipboard = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                    clipboard.setPrimaryClip(ClipData.newPlainText("Zapret TV diagnostics", qrPayload))
-                    Toast.makeText(activity, "Краткая диагностика скопирована", Toast.LENGTH_SHORT).show()
-                } catch (_: Exception) {
-                    Toast.makeText(activity, "Не удалось скопировать диагностику", Toast.LENGTH_SHORT).show()
+            .setPositiveButton("Подключить и отправить", null)
+            .setNegativeButton("Отмена", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val code = input.text?.toString()?.trim().orEmpty()
+                if (!code.matches(Regex("[0-9]{12}"))) {
+                    input.error = "Введите 12 цифр"
+                    return@setOnClickListener
                 }
+                dialog.dismiss()
+                upload(activity, uploader, code)
             }
-            .setNegativeButton("Закрыть", null)
+        }
+        dialog.show()
+        dialog.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE)
+    }
+
+    private fun upload(activity: Activity, uploader: DiagnosticsUploader, pairingCode: String?) {
+        val progress = ProgressDialog.show(
+            activity,
+            "Диагностика Zapret TV",
+            if (pairingCode == null) "Отправляем отчёт в закрытый репозиторий…" else "Подключаем устройство и отправляем отчёт…",
+            true,
+            false
+        )
+        Thread({
+            val receipt = try {
+                val report = DiagnosticReport.full(activity.applicationContext)
+                if (pairingCode == null) uploader.upload(report)
+                else uploader.pairAndUpload(pairingCode, report)
+            } catch (t: Throwable) {
+                activity.runOnUiThread {
+                    try { progress.dismiss() } catch (_: Throwable) {}
+                    if (!activity.isFinishing && !activity.isDestroyed) {
+                        val message = (t as? DiagnosticsUploader.UploadException)?.userMessage
+                            ?: "Не удалось связаться с сервером. Проверьте подключение и повторите попытку."
+                        showFailure(activity, message)
+                    }
+                }
+                return@Thread
+            }
+            activity.runOnUiThread {
+                try { progress.dismiss() } catch (_: Throwable) {}
+                if (!activity.isFinishing && !activity.isDestroyed) showSuccess(activity, receipt)
+            }
+        }, "zapret-diagnostics-upload").start()
+    }
+
+    private fun showSuccess(activity: Activity, receipt: DiagnosticsUploader.Receipt) {
+        val text = TextView(activity).apply {
+            text = "Отчёт успешно сохранён в закрытом репозитории.\n\nID отчёта:\n" +
+                receipt.id + "\n\nСсылка:\n" + receipt.url
+            textSize = 14f
+            setTextIsSelectable(true)
+            setPadding(activity.dp(20), activity.dp(12), activity.dp(20), activity.dp(12))
+        }
+        AlertDialog.Builder(activity)
+            .setTitle("Диагностика отправлена")
+            .setView(text)
+            .setPositiveButton("Готово", null)
             .show()
     }
 
-    private fun share(activity: Activity, report: String) {
-        val send = Intent(Intent.ACTION_SEND).apply {
-            type = "text/plain"
-            putExtra(Intent.EXTRA_SUBJECT, "Диагностика Zapret TV")
-            putExtra(Intent.EXTRA_TEXT, "Диагностика Zapret TV.\nПрикладываю отчёт для анализа:\n\n$report")
-        }
-        try {
-            activity.startActivity(Intent.createChooser(send, "Отправить диагностику Zapret TV"))
-        } catch (_: Exception) {
-            try {
-                val clipboard = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                clipboard.setPrimaryClip(ClipData.newPlainText("Zapret TV diagnostics", report))
-                Toast.makeText(activity, "Отчёт скопирован в буфер обмена", Toast.LENGTH_LONG).show()
-            } catch (_: Exception) {
-                Toast.makeText(activity, "Не удалось отправить отчёт", Toast.LENGTH_LONG).show()
-            }
-        }
+    private fun showFailure(activity: Activity, message: String) {
+        AlertDialog.Builder(activity)
+            .setTitle("Не удалось отправить диагностику")
+            .setMessage(message)
+            .setPositiveButton("Закрыть", null)
+            .show()
     }
 
-    private fun createQr(payload: String): Bitmap {
-        val hints = mapOf(
-            EncodeHintType.CHARACTER_SET to "UTF-8",
-            EncodeHintType.ERROR_CORRECTION to ErrorCorrectionLevel.M,
-            EncodeHintType.MARGIN to 2
-        )
-        val matrix = QRCodeWriter().encode(payload, BarcodeFormat.QR_CODE, 720, 720, hints)
-        return Bitmap.createBitmap(matrix.width, matrix.height, Bitmap.Config.RGB_565).also { bitmap ->
-            for (x in 0 until matrix.width) {
-                for (y in 0 until matrix.height) {
-                    bitmap.setPixel(x, y, if (matrix[x, y]) Color.BLACK else Color.WHITE)
-                }
-            }
-        }
-    }
-
-    private fun Activity.dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+    private fun Activity.dp(value: Int): Int =
+        (value * resources.displayMetrics.density).toInt()
 }

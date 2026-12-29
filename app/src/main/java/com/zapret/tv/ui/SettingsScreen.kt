@@ -147,14 +147,16 @@ class SettingsScreen(activity: MainActivity) : BaseScreen(activity) {
         ) { confirmResetTests() }
         content.addView(resetRow)
 
-        // ------------------------------------------------------------ diagnostics
-        content.addView(sectionTitle("ДИАГНОСТИКА", top = 14, bottom = 8))
-        val diagnosticsRow = rowCard(
-            "Отправить диагностику", "QR + отчёт",
-            "Показывает QR-код краткого отчёта. Полный отчёт можно отправить через меню Android — выберите ChatGPT. IP-адреса, Wi-Fi имя и содержимое трафика не включаются.",
-            11.5f
-        ) { DiagnosticsDialog.show(activity) }
-        content.addView(diagnosticsRow)
+        // Diagnostics upload is deliberately absent from Stable builds.
+        if (BuildConfig.DEBUG && BuildConfig.DIAGNOSTICS_UPLOAD_URL.isNotBlank()) {
+            content.addView(sectionTitle("ДИАГНОСТИКА", top = 14, bottom = 8))
+            val diagnosticsRow = rowCard(
+                "Отправить диагностику", "в закрытый репозиторий",
+                "Отчёт отправляется напрямую в закрытый репозиторий. При первом использовании потребуется одноразовый код сопряжения.",
+                11.5f
+            ) { DiagnosticsDialog.show(activity) }
+            content.addView(diagnosticsRow)
+        }
 
         // ------------------------------------------------------------ energy
         content.addView(sectionTitle("ЭНЕРГИЯ", top = 14, bottom = 8))

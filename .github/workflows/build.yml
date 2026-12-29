@@ -22,6 +22,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Set up Node.js for diagnostics Worker tests
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Test diagnostics Worker
+        run: node --test cloudflare/diagnostics-worker/worker.test.mjs
+
       - name: Set up JDK 21
         uses: actions/setup-java@v4
         with:

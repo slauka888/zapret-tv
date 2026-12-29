@@ -157,7 +157,6 @@ object DiagnosticReport {
             put("available", AppController.strategies.strategies.size)
             put("enabled", AppController.strategies.enabledStrategiesList().size)
             put("resultsStored", AppController.strategies.results.size)
-            if (!compact) put("selectedArgs", selected.args.take(180))
         })
         root.put("services", JSONArray().apply {
             AppController.services.all().filter { AppController.services.isEnabled(it.id) }
