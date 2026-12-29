@@ -30,9 +30,40 @@ def adb_path():
     bundled = Path(getattr(sys, "_MEIPASS", app_dir())) / "platform-tools" / "adb.exe"
     return str(bundled) if bundled.exists() else "adb"
 
+ADB_LOCK = threading.RLock()
+
+
 def run_adb(args, timeout=25):
-    return subprocess.run([adb_path(), *args], capture_output=True, timeout=timeout,
-                          creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    # ADB is a shared local server. Serialize commands so discovery, refresh
+    # and log download cannot race each other while changing device transports.
+    with ADB_LOCK:
+        return subprocess.run([adb_path(), *args], capture_output=True, timeout=timeout,
+                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+
+
+def parse_adb_devices(output):
+    devices = {}
+    lines = output.decode("utf-8", "replace").splitlines()
+    for line in lines[1:]:
+        parts = line.split()
+        if len(parts) >= 2 and parts[0] not in ("List", "*"):
+            devices[parts[0]] = parts[1]
+    return devices
+
+
+def read_adb_devices():
+    result = run_adb(["devices", "-l"], timeout=12)
+    if result.returncode != 0:
+        detail = result.stderr.decode("utf-8", "replace").strip()
+        raise RuntimeError(detail or "Команда adb devices завершилась с ошибкой.")
+    return parse_adb_devices(result.stdout)
+
+
+def ensure_adb_server():
+    result = run_adb(["start-server"], timeout=15)
+    if result.returncode != 0:
+        detail = result.stderr.decode("utf-8", "replace").strip()
+        raise RuntimeError(detail or "Не удалось запустить ADB server.")
 
 def local_networks():
     try:
