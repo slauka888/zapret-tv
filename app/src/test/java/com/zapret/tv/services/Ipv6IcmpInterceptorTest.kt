@@ -27,7 +27,7 @@ class Ipv6IcmpInterceptorTest {
         packet[48] = 0x30
         packet[49] = 0x39
         packet[50] = 0x01
-        packet[51] = 0xBB // 443
+        packet[51] = 0xBB.toByte() // 443
         packet[53] = 8
         assertEquals(443, Ipv6IcmpInterceptor.udpDestinationPort(packet, packet.size))
     }
@@ -42,7 +42,7 @@ class Ipv6IcmpInterceptorTest {
         packet[42] = 0
         packet[43] = 8 // non-zero fragment offset
         packet[50] = 0x01
-        packet[51] = 0xBB
+        packet[51] = 0xBB.toByte()
         assertNull(Ipv6IcmpInterceptor.udpDestinationPort(packet, packet.size))
     }
 
