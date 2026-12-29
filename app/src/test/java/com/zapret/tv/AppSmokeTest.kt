@@ -129,6 +129,11 @@ class AppSmokeTest {
         assertEquals(12, flat.size)
         assertEquals(flat.size, flat.distinct().size)
         assertEquals(groups.size, groups.map { it.serviceId }.distinct().size)
+        val youtubeTargets = groups.first { it.serviceId == "youtube" }.targets
+        assertTrue(
+            "YouTube needs a stable HTTPS 204 probe, not only hostname-root requests",
+            youtubeTargets.contains("https://www.youtube.com/generate_204")
+        )
         assertTrue("Google keeps at least one test target when enabled", groups.any { it.serviceId == "google" })
     }
 
