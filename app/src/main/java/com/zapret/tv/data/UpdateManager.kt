@@ -167,9 +167,18 @@ class UpdateManager(
     private fun normalizeSha256(v: String): String =
         v.trim().removePrefix("sha256:").removePrefix("SHA256:").lowercase()
 
-    private fun sha256Hex(file: File): String =
-        MessageDigest.getInstance("SHA-256").digest(file.readBytes())
-            .joinToString("") { "%02x".format(it) }
+    private fun sha256Hex(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                digest.update(buffer, 0, count)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
 
     /** Perform a full content update check. Blocking; call from a worker thread. */
     fun checkAll(checkApk: Boolean = true): UpdateReport {
@@ -475,7 +484,7 @@ class UpdateManager(
         var conn: HttpURLConnection? = null
         return try {
             conn = URL("https://api.github.com/repos/yuliskov/SmartTube/releases/latest")
-                .openConnection(Proxy.NO_PROXY) as HttpURLConnection
+                .openConnection(socketProxy()) as HttpURLConnection
             conn.requestMethod = "GET"
             conn.connectTimeout = 15000
             conn.readTimeout = 15000
@@ -568,6 +577,7 @@ class UpdateManager(
                         if (cancelled()) {
                             downloadMessage = "Загрузка отменена"
                             downloadProgress = -1
+                            try { if (part.exists()) part.delete() } catch (_: Exception) {}
                             onProgress?.invoke(-1, downloadMessage)
                             return null
                         }
