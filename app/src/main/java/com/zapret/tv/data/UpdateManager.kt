@@ -1,6 +1,7 @@
 package com.zapret.tv.data
 
 import android.content.Context
+import android.os.Build
 import android.util.Log
 import com.zapret.tv.BuildConfig
 import org.json.JSONArray
@@ -168,6 +169,18 @@ class UpdateManager(
 
     private fun normalizeSha256(v: String): String =
         v.trim().removePrefix("sha256:").removePrefix("SHA256:").lowercase()
+
+    /** Read the installed manifest versionCode, including debug output overrides. */
+    private fun installedVersionCode(): Int = try {
+        val packageInfo = context.packageManager.getPackageInfo(context.packageName, 0)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            packageInfo.longVersionCode.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+        } else {
+            packageInfo.versionCode
+        }
+    } catch (_: Exception) {
+        BuildConfig.VERSION_CODE
+    }
 
     private fun sha256Hex(file: File): String {
         val digest = MessageDigest.getInstance("SHA-256")
@@ -423,7 +436,7 @@ class UpdateManager(
                     null
                 }
                 else -> {
-                    val newer = if (info.versionCode > 0) info.versionCode > BuildConfig.VERSION_CODE
+                    val newer = if (info.versionCode > 0) info.versionCode > installedVersionCode()
                     else isNewerVersion(info.versionName, BuildConfig.VERSION_NAME)
                     if (newer) {
                         apkInfo = info
