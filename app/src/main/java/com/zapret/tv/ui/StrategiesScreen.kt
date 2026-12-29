@@ -125,7 +125,7 @@ class StrategiesScreen(activity: MainActivity) : BaseScreen(activity) {
         ))
         bestLine = text(activity, "", 12f, Pal.ACCENT, bold = true).apply {
             setMargins(0, activity.dp(5), 0, 0)
-            isSingleLine = true
+            maxLines = 2
             ellipsize = TextUtils.TruncateAt.END
         }
         panel.addView(bestLine, LinearLayout.LayoutParams(
@@ -305,6 +305,11 @@ class StrategiesScreen(activity: MainActivity) : BaseScreen(activity) {
         }
     }
 
+    private fun serviceBreakdown(result: StrategyResult): String =
+        result.serviceResults.values.joinToString(" · ") {
+            it.serviceName + " " + it.passed + "/" + it.total
+        }
+
     private fun styleTestButton(testing: Boolean) {
         if (testing) {
             testButton.text = "Остановить автотест"
@@ -351,7 +356,8 @@ class StrategiesScreen(activity: MainActivity) : BaseScreen(activity) {
             val best = AppController.testBest
             if (best != null) {
                 val bestName = list.firstOrNull { it.id == best.strategyId }?.name ?: best.strategyId
-                bestLine.text = "Лучшая сейчас: $bestName • ${best.passed}/${best.total} • ${best.avgMs} мс"
+                bestLine.text = "Лучшая сейчас: $bestName • ${best.passed}/${best.total} • ${best.avgMs} мс" +
+                    serviceBreakdown(best).takeIf { it.isNotBlank() }?.let { "\n$it" }.orEmpty()
                 bestLine.visibility = View.VISIBLE
             } else {
                 bestLine.text = "Пока нет стратегии, прошедшей проверку"
@@ -385,7 +391,8 @@ class StrategiesScreen(activity: MainActivity) : BaseScreen(activity) {
             }
             if (bestId != null && bestRes != null) {
                 val bestName = list.firstOrNull { it.id == bestId }?.name ?: bestId
-                bestLine.text = "Лучший результат: $bestName • ${bestRes.passed}/${bestRes.total} • ${bestRes.avgMs} мс"
+                bestLine.text = "Лучший результат: $bestName • ${bestRes.passed}/${bestRes.total} • ${bestRes.avgMs} мс" +
+                    serviceBreakdown(bestRes).takeIf { it.isNotBlank() }?.let { "\n$it" }.orEmpty()
                 bestLine.visibility = View.VISIBLE
             } else {
                 bestLine.visibility = View.GONE
