@@ -16,6 +16,7 @@ import com.zapret.tv.data.ServiceRepository
 import com.zapret.tv.data.StrategyRepository
 import com.zapret.tv.data.ServiceProbeSummary
 import com.zapret.tv.data.StrategyResult
+import com.zapret.tv.data.Prefs
 import com.zapret.tv.data.UpdateManager
 import com.zapret.tv.services.ZapretVpnService
 import com.zapret.tv.ui.ChoiceItem
@@ -675,13 +676,21 @@ class AppSmokeTest {
         val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
         idle()
         val activity = controller.get()
+        // A first install with no saved override should use the built-in channel.
+        activity.getSharedPreferences("zapret_tv", 0).edit()
+            .remove("apk_manifest_url").commit()
+        assertEquals(Prefs.DEFAULT_APK_MANIFEST_URL, AppController.prefs.apkManifestUrl)
+        assertTrue(AppController.prefs.usesDefaultApkManifestUrl)
         val container = contentContainer(activity)
         activity.navigate(ScreenId.UPDATES)
         idle()
         val root = container.getChildAt(0)
 
-        // Validation rejects non-http URLs.
-        clickText(root, "URL манифеста APK")
+        // New installations show the built-in GitHub Releases channel.
+        assertTrue(allTexts(root).any { it.contains("GitHub Releases") })
+
+        // Validation rejects non-http URLs without losing the default channel.
+        clickText(root, "Источник обновлений APK")
         idle(400)
         var dialog = ShadowDialog.getLatestDialog()
         var decor = dialog.window!!.decorView
@@ -690,7 +699,7 @@ class AppSmokeTest {
         clickText(decor, "Сохранить")
         idle(250)
         assertTrue(isDialogActive())
-        assertEquals("", AppController.prefs.apkManifestUrl)
+        assertEquals(Prefs.DEFAULT_APK_MANIFEST_URL, AppController.prefs.apkManifestUrl)
         assertTrue(allTexts(decor).any { it.contains("http://") })
 
         edit.setText("https://example.com/update.json")
@@ -701,7 +710,7 @@ class AppSmokeTest {
         assertTrue(allTexts(root).contains("example.com/update.json"))
 
         // Clear the manifest URL.
-        clickText(root, "URL манифеста APK")
+        clickText(root, "Источник обновлений APK")
         idle(400)
         dialog = ShadowDialog.getLatestDialog()
         decor = dialog.window!!.decorView
@@ -711,7 +720,8 @@ class AppSmokeTest {
         clickText(decor, "Сохранить")
         idle(400)
         assertEquals("", AppController.prefs.apkManifestUrl)
-        assertTrue(allTexts(root).contains("не задан"))
+        assertFalse(AppController.prefs.usesDefaultApkManifestUrl)
+        assertTrue(allTexts(root).contains("выключено"))
 
         // Auto-update row toggles prefs.
         assertEquals(false, AppController.prefs.autoUpdate)
