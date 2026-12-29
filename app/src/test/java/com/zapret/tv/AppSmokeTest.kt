@@ -376,6 +376,8 @@ class AppSmokeTest {
 
     @Test
     fun updateScreenShowsVersionAndSettingsReflectToggles() {
+        RuntimeEnvironment.getApplication().getSharedPreferences("zapret_tv", 0).edit()
+            .remove("apk_manifest_url").commit()
         val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
         idle()
         val activity = controller.get()
@@ -385,7 +387,7 @@ class AppSmokeTest {
         idle()
         var texts = allTexts(container.getChildAt(0))
         assertTrue(texts.any { it.contains(BuildConfig.VERSION_NAME) })
-        assertTrue(texts.any { it == "не задан" })
+        assertTrue(texts.any { it == "GitHub Releases • по умолчанию" })
 
         activity.navigate(ScreenId.SETTINGS)
         idle()
@@ -696,12 +698,12 @@ class AppSmokeTest {
         var dialog = ShadowDialog.getLatestDialog()
         var decor = dialog.window!!.decorView
         var edit = allViews(decor).filterIsInstance<EditText>().first()
-        edit.setText("ftp://bad")
+        edit.setText("http://bad")
         clickText(decor, "Сохранить")
         idle(250)
         assertTrue(isDialogActive())
         assertEquals(Prefs.DEFAULT_APK_MANIFEST_URL, AppController.prefs.apkManifestUrl)
-        assertTrue(allTexts(decor).any { it.contains("http://") })
+        assertTrue(allTexts(decor).any { it.contains("HTTPS") })
 
         edit.setText("https://example.com/update.json")
         clickText(decor, "Сохранить")
