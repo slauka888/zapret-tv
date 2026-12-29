@@ -158,7 +158,7 @@ class StrategyTester(
         try {
             Log.d(TAG, "Starting ByeDPI strategy ${strategy.id} on port $port")
             session.start()
-            val ready = session.awaitReady(2600, cancelled = { cancelled.get() })
+            val ready = session.awaitReady(port, 2600L, cancelled = { cancelled.get() })
             if (cancelled.get()) return null
             if (!ready) {
                 record("proxy_not_ready", mapOf("strategyId" to strategy.id))
