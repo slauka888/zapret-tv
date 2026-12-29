@@ -45,6 +45,24 @@ class StrategyTester(
     private val strategies: StrategyRepository,
     private val services: ServiceRepository
 ) {
+    companion object {
+        private const val MAX_PROBE_BYTES = 64 * 1024L
+        private const val MIN_UNKNOWN_LENGTH_BYTES = 1024L
+
+        /** A reachability probe passes only on a successful HTTP status and a real response body. */
+        internal fun isProbeSuccessful(code: Int, actualBytes: Long, declaredBytes: Long): Boolean {
+            if (code !in 200..299) return false
+            if (code == 204) return true
+            if (declaredBytes == 0L) return false
+            val requiredBytes = if (declaredBytes > 0L) {
+                minOf(declaredBytes, MAX_PROBE_BYTES)
+            } else {
+                MIN_UNKNOWN_LENGTH_BYTES
+            }
+            return actualBytes >= requiredBytes
+        }
+    }
+
     private val sslFactory = SSLContext.getInstance("TLS").apply { init(null, null, null) }.socketFactory
 
     fun run(
@@ -56,6 +74,10 @@ class StrategyTester(
         val list = strategies.strategies.toList()
         val total = list.size
         val timeout = prefs.testTimeoutMs.coerceIn(800, 8000)
+        DiagnosticsLogger.event(
+            "autotest.run.start",
+            "strategies=$total;targets=${probes.size};timeoutMs=$timeout"
+        )
         var best: StrategyResult? = null
         var bestName: String? = null
         var tested = 0
@@ -74,6 +96,10 @@ class StrategyTester(
             val r = result ?: continue
             tested++
             strategies.recordResult(r)
+            DiagnosticsLogger.event(
+                "autotest.strategy.result",
+                "index=${idx + 1};passed=${r.passed};total=${r.total};latencyMs=${r.avgMs}"
+            )
             onResult(r)
             if (r.passed > 0 && (best == null || r.score > best.score)) {
                 best = r
@@ -81,6 +107,10 @@ class StrategyTester(
             }
             onProgress(TestProgress(idx + 1, total, strategy.id, strategy.name, "проверено: ${r.passed}/${r.total}", best))
         }
+        DiagnosticsLogger.event(
+            "autotest.run.finish",
+            "tested=$tested;bestFound=${best != null};cancelled=${wasCancelled || cancelled.get()}"
+        )
         return TestOutcome(
             bestId = best?.strategyId,
             bestName = bestName,
@@ -185,22 +215,26 @@ class StrategyTester(
             val code = conn.responseCode
             val declared = conn.contentLengthLong
             var actual = 0L
-            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-            if (stream != null) {
+            if (code in 200..299 && code != 204) {
                 val buf = ByteArray(8192)
-                val cap = 256 * 1024L
-                val limit = if (declared > 0) minOf(declared, cap) else 64 * 1024L
-                while (actual < limit) {
-                    val n = stream.read(buf, 0, minOf(buf.size.toLong(), limit - actual).toInt())
-                    if (n < 0) break
-                    actual += n
+                conn.inputStream?.use { stream ->
+                    while (actual < MAX_PROBE_BYTES) {
+                        val remaining = MAX_PROBE_BYTES - actual
+                        val n = stream.read(buf, 0, minOf(buf.size.toLong(), remaining).toInt())
+                        if (n < 0) break
+                        actual += n
+                    }
                 }
-                try { stream.close() } catch (_: Exception) {}
             }
-            val ok = code in 200..599 && (declared <= 0 || actual >= minOf(declared, 256 * 1024L))
+            val ok = isProbeSuccessful(code, actual, declared)
             val ms = (SystemClock.elapsedRealtime() - start).toInt().coerceAtLeast(1)
+            DiagnosticsLogger.event(
+                "probe.http",
+                "status=$code;bytes=$actual;declared=$declared;passed=$ok;elapsedMs=$ms"
+            )
             return Pair(ok, ms)
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            DiagnosticsLogger.event("probe.error", "type=${t.javaClass.simpleName}")
             return Pair(false, timeoutMs)
         } finally {
             try { conn?.disconnect() } catch (_: Exception) {}

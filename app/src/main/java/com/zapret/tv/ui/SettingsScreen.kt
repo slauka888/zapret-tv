@@ -43,6 +43,7 @@ class SettingsScreen(activity: MainActivity) : BaseScreen(activity) {
     private lateinit var apkUrlRow: LinearLayout
     private lateinit var batteryRow: LinearLayout
     private lateinit var resetRow: LinearLayout
+    private lateinit var diagnosticsRow: LinearLayout
 
     private fun valueViewOf(row: LinearLayout): TextView =
         ((row.getChildAt(0) as LinearLayout).getChildAt(1)) as TextView
@@ -132,6 +133,15 @@ class SettingsScreen(activity: MainActivity) : BaseScreen(activity) {
             11.5f
         ) { confirmResetTests() }
         content.addView(resetRow)
+
+        // ------------------------------------------------------------ diagnostics
+        content.addView(sectionTitle("ДИАГНОСТИКА", top = 14, bottom = 8))
+        diagnosticsRow = rowCard(
+            "Экспорт диагностического архива", "ZIP",
+            "Создать архив для разбора проблем. В нём нет IP-адресов, доменов, DNS-запросов, URL и содержимого пакетов. Архив никуда не отправляется автоматически.",
+            11.5f
+        ) { activity.shareDiagnostics() }
+        content.addView(diagnosticsRow)
 
         // ------------------------------------------------------------ energy
         content.addView(sectionTitle("ЭНЕРГИЯ", top = 14, bottom = 8))

@@ -101,6 +101,7 @@ object AppController {
 
     fun init(context: Context) {
         appContext = context.applicationContext
+        DiagnosticsLogger.init(appContext)
         prefs = Prefs(appContext)
         strategies = StrategyRepository(appContext, prefs)
         services = ServiceRepository(appContext, prefs)
@@ -250,6 +251,7 @@ object AppController {
     }
 
     fun onVpnRunning() {
+        DiagnosticsLogger.event("vpn.running")
         mainHandler.post {
             if (vpnState == VpnState.STOPPING) return@post
             vpnState = VpnState.RUNNING
@@ -260,6 +262,7 @@ object AppController {
     }
 
     fun onVpnStopped(error: String?) {
+        DiagnosticsLogger.event("vpn.stopped", if (error == null) "result=ok" else "result=error")
         mainHandler.post {
             vpnState = VpnState.STOPPED
             vpnDetail = ""
@@ -293,6 +296,19 @@ object AppController {
     }
 
     fun onTelemetryEvent(obj: org.json.JSONObject) {
+        // Keep support logs useful without copying SNI, destination IPs or packet payloads.
+        when (obj.optString("t")) {
+            "n" -> DiagnosticsLogger.event(
+                "flow.open",
+                "port=${obj.optInt("port")};proto=${obj.optString("proto")}"
+            )
+            "h" -> DiagnosticsLogger.event("flow.sni", "captured=true")
+            "d" -> DiagnosticsLogger.event("flow.dpi", "reasonMask=${obj.optInt("r")}")
+            "x" -> DiagnosticsLogger.event(
+                "flow.close",
+                "state=${obj.optString("st")};up=${obj.optLong("up")};down=${obj.optLong("down")};durationMs=${obj.optLong("dur")}"
+            )
+        }
         traffic.onEvent(obj)
         notifyThrottled()
     }
@@ -344,6 +360,10 @@ object AppController {
     }
 
     private fun launchAutoTest() {
+        DiagnosticsLogger.event(
+            "autotest.started",
+            "strategies=${strategies.strategies.size};targets=${services.testTargets().size}"
+        )
         testing = true
         pendingStartAfterStop = false
         testBest = null
@@ -371,6 +391,10 @@ object AppController {
     }
 
     private fun finishAutoTest(outcome: TestOutcome) {
+        DiagnosticsLogger.event(
+            "autotest.finished",
+            "tested=${outcome.tested};bestFound=${outcome.bestId != null};cancelled=${outcome.cancelled}"
+        )
         testing = false
         testProgress = null
         testBest = null
