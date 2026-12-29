@@ -290,6 +290,8 @@ class AppSmokeTest {
         val root = container.getChildAt(0)
         val texts = allTexts(root)
         assertTrue(texts.any { it.contains("VPN выключен") })
+        assertTrue("Traffic screen links to the one strategy/autotest screen", texts.contains("Стратегии"))
+        assertFalse("Traffic screen must not provide a second direct autotest action", texts.contains("Автотест"))
 
         AppController.traffic.reset()
         AppController.onTelemetryEvent(JSONObject("{\"t\":\"n\",\"id\":7,\"ip\":\"142.250.1.1\",\"port\":443,\"proto\":\"tcp\",\"ts\":${System.currentTimeMillis()}}"))
@@ -323,7 +325,7 @@ class AppSmokeTest {
         assertTrue(dialog.isShowing)
         val dialogTexts = allTexts(dialog.window!!.decorView)
         assertTrue(dialogTexts.any { it.contains("БЛОКИРОВКА DPI") })
-        assertTrue(dialogTexts.any { it.contains("Автотест стратегий") || it.contains("Понятно") })
+        assertTrue(dialogTexts.any { it.contains("Открыть стратегии") || it.contains("Понятно") })
         dismissActiveDialog()
         idle()
         assertFalse(isDialogActive())

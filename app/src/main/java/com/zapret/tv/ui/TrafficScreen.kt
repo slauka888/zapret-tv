@@ -36,7 +36,7 @@ class TrafficScreen(activity: MainActivity) : BaseScreen(activity) {
     private val holders = ArrayList<Holder>(POOL)
     private lateinit var liveInfo: TextView
     private lateinit var emptyView: TextView
-    private lateinit var autoTestButton: TextView
+    private lateinit var strategiesButton: TextView
     private var displayedIds: List<Long> = emptyList()
     private var frozenIds: MutableList<Long>? = null
 
@@ -48,10 +48,10 @@ class TrafficScreen(activity: MainActivity) : BaseScreen(activity) {
             orientation = LinearLayout.HORIZONTAL
             isFocusable = false
         }
-        autoTestButton = button(activity, "Автотест", primary = true)
-        styleSmall(autoTestButton)
-        autoTestButton.setOnClickListener { activity.openAutoTest() }
-        focusPop(autoTestButton, 1.03f)
+        strategiesButton = button(activity, "Стратегии", primary = true)
+        styleSmall(strategiesButton)
+        strategiesButton.setOnClickListener { activity.navigate(ScreenId.STRATEGIES) }
+        focusPop(strategiesButton, 1.03f)
         val resetButton = button(activity, "Сброс")
         styleSmall(resetButton)
         resetButton.setOnClickListener {
@@ -61,7 +61,7 @@ class TrafficScreen(activity: MainActivity) : BaseScreen(activity) {
             AppController.toast("Журнал соединений очищен")
         }
         focusPop(resetButton, 1.03f)
-        actions.addView(autoTestButton)
+        actions.addView(strategiesButton)
         actions.addView(resetButton, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ).apply { leftMargin = activity.dp(10) })
@@ -277,7 +277,7 @@ class TrafficScreen(activity: MainActivity) : BaseScreen(activity) {
     }
 
     override fun requestInitialFocus() {
-        autoTestButton.requestFocus()
+        strategiesButton.requestFocus()
     }
 
     private fun showConnDetails(conn: ConnInfo, onDismiss: () -> Unit) {
@@ -297,11 +297,11 @@ class TrafficScreen(activity: MainActivity) : BaseScreen(activity) {
         sb.append("Начало: ").append(timeFmt(conn.startedTs))
         val problem = conn.isProblem() || conn.detectMask != 0
         if (problem) {
-            sb.append("\n\nСоединение выглядит проблемным. Можно запустить автоподбор рабочей стратегии — VPN остановится, все стратегии проверятся по выбранным сервисам и лучшая включится автоматически.")
+            sb.append("\n\nСоединение выглядит проблемным. Откройте «Стратегии» и нажмите там «Запустить автотест». Приложение остановит VPN на время проверки и включит его снова после завершения.")
             showMessageDialog(
                 activity, conn.displayHost, sb.toString(),
-                positive = "Автотест стратегий", negative = "Закрыть",
-                primary = true, onPositive = { activity.openAutoTest() }, onDismiss = onDismiss
+                positive = "Открыть стратегии", negative = "Закрыть",
+                primary = true, onPositive = { activity.navigate(ScreenId.STRATEGIES) }, onDismiss = onDismiss
             )
         } else {
             showMessageDialog(
