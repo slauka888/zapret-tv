@@ -59,6 +59,10 @@ internal fun classifyProbeFailure(error: Throwable, phase: String): String {
     }
 }
 
+/** Any parsed HTTP status proves DNS/TCP/TLS and an HTTP response completed. */
+internal fun isHttpResponseReachable(statusCode: Int?): Boolean =
+    statusCode != null && statusCode in 100..599
+
 internal fun isSuccessfulHttpProbe(statusCode: Int, declaredBytes: Long, downloadedBytes: Long): Boolean {
     if (statusCode !in 200..299) return false
     if (statusCode == 204 || statusCode == 205) return true
@@ -260,7 +264,7 @@ class StrategyTester(
                 }.eachCount().entries.sortedBy { it.key }
                     .joinToString(",") { it.key + ":" + it.value }
                     .ifBlank { "none" }
-                val schemes = groupAttempts.groupingBy { it.target.url.substringBefore("://") }
+                val schemes = groupAttempts.groupingBy { probeTargetScheme(it.target.url) }
                     .eachCount().entries.sortedBy { it.key }
                     .joinToString(",") { it.key + ":" + it.value }
                 val failedTargets = failures.take(4).joinToString(",") { it.target.targetIndex.toString() }
@@ -288,6 +292,8 @@ class StrategyTester(
                     "strategy=" + strategy.id +
                         ";service=" + group.serviceId +
                         ";passed=" + groupAttempts.count { it.details.passed } +
+                        ";httpResponses=" + groupAttempts.count { isHttpResponseReachable(it.details.httpStatus) } +
+                        ";transportFailures=" + groupAttempts.count { !isHttpResponseReachable(it.details.httpStatus) } +
                         ";total=" + groupAttempts.size +
                         ";failures=" + failureCounts +
                         ";failedTargetsSample=" + failedTargets +
