@@ -122,7 +122,7 @@ class Prefs(context: Context) {
         set(value) = sp.edit().putBoolean("smart_tube_prompt_shown", value).apply()
 
     var blockQuic: Boolean
-        get() = sp.getBoolean("block_quic", false)
+        get() = sp.getBoolean("block_quic", true)
         set(value) = sp.edit().putBoolean("block_quic", value).apply()
 
     /** Включена ли стратегия (по умолчанию true). */
