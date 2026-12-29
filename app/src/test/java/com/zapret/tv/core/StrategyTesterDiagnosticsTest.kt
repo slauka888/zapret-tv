@@ -36,6 +36,15 @@ class StrategyTesterDiagnosticsTest {
     }
 
     @Test
+    fun anyHttpStatusMeansTransportReachedButNotNecessarilyServiceSuccess() {
+        assertEquals(true, isHttpResponseReachable(404))
+        assertEquals(true, isHttpResponseReachable(405))
+        assertEquals(true, isHttpResponseReachable(204))
+        assertEquals(false, isHttpResponseReachable(null))
+        assertEquals(false, isHttpResponseReachable(0))
+    }
+
+    @Test
     fun perTargetDiagnosticsDistinguishReachableHttpErrorsFromTransportFailures() {
         assertEquals("1:ok", formatProbeTargetOutcome(1, true, 204, "", "pass"))
         assertEquals("2:http_404", formatProbeTargetOutcome(2, false, 404, "http_status", "http_error"))
@@ -47,6 +56,8 @@ class StrategyTesterDiagnosticsTest {
     fun probeSchemeDiagnosticsDoNotLeakTargetHostnames() {
         assertEquals("https", probeTargetScheme("https://www.youtube.com/generate_204"))
         assertEquals("https", probeTargetScheme("youtube.com"))
+        assertEquals("https", probeTargetScheme("i.ytimg.com"))
+        assertEquals("http", probeTargetScheme("http://192.0.2.1/"))
         assertEquals("http", probeTargetScheme("192.0.2.1"))
         assertEquals("http", probeTargetScheme("http://192.0.2.1/"))
     }
