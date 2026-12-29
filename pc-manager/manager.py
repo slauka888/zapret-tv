@@ -43,10 +43,11 @@ def run_adb(args, timeout=25):
 
 def parse_adb_devices(output):
     devices = {}
+    valid_states = {"device", "offline", "unauthorized", "bootloader", "recovery", "sideload"}
     lines = output.decode("utf-8", "replace").splitlines()
-    for line in lines[1:]:
+    for line in lines:
         parts = line.split()
-        if len(parts) >= 2 and parts[0] not in ("List", "*"):
+        if len(parts) >= 2 and parts[1] in valid_states:
             devices[parts[0]] = parts[1]
     return devices
 
