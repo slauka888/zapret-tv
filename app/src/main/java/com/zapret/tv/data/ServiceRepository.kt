@@ -165,8 +165,11 @@ class ServiceRepository(private val context: Context, private val prefs: Prefs) 
                 domains = (youtubeDomains + googleList.filter { it.contains("youtube") || it.contains("yt") || it.contains("ggpht") }).distinct(),
                 siteAssets = listOf("youtube", "googlevideo"),
                 curatedSites = listOf(
+                    // YouTube's stable 204 endpoint tests the actual HTTPS path without
+                    // treating a 404/405 from an API root or a CDN edge hostname as DPI success.
+                    "https://www.youtube.com/generate_204",
                     "youtube.com", "youtu.be", "i.ytimg.com", "yt3.ggpht.com",
-                    "youtubei.googleapis.com", "www.youtube.com"
+                    "youtubei.googleapis.com"
                 ),
                 priority = 100
             ),
