@@ -693,6 +693,14 @@ class AppSmokeTest {
         }
         assertEquals(expectedDefaultManifest, AppController.prefs.apkManifestUrl)
         assertTrue(AppController.prefs.usesDefaultApkManifestUrl)
+        if (BuildConfig.DEBUG) {
+            // A legacy Developer install may have saved the Stable default URL.
+            activity.getSharedPreferences("zapret_tv", 0).edit()
+                .putString("apk_manifest_url", Prefs.DEFAULT_APK_MANIFEST_URL).commit()
+            assertEquals(Prefs.DEFAULT_DEVELOPER_APK_MANIFEST_URL, AppController.prefs.apkManifestUrl)
+            assertTrue(AppController.prefs.usesDefaultApkManifestUrl)
+            activity.getSharedPreferences("zapret_tv", 0).edit().remove("apk_manifest_url").commit()
+        }
         val container = contentContainer(activity)
         activity.navigate(ScreenId.UPDATES)
         idle()
