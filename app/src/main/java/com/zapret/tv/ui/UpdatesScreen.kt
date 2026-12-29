@@ -370,6 +370,13 @@ class UpdatesScreen(activity: MainActivity) : BaseScreen(activity) {
             return
         }
 
+        if (checking) {
+            apkStatus.text = "Проверяю последнюю версию Zapret TV…"
+            apkStatus.setTextColor(Pal.BLUE)
+            hideAction(apkPrimary)
+            return
+        }
+
         if (info != null) {
             val err = updates.downloadError
             if (err != null) {
@@ -387,28 +394,29 @@ class UpdatesScreen(activity: MainActivity) : BaseScreen(activity) {
             }
             styleAction(
                 apkPrimary,
-                if (err != null) "Повторить загрузку" else "Скачать APK",
+                "Обновить сейчас",
                 primary = true,
                 danger = false
             )
-            apkPrimary.setOnClickListener { AppController.downloadApkUpdate() }
+            apkPrimary.setOnClickListener {
+                AppController.checkAndInstallApkUpdate { activity.installApkUpdate() }
+            }
             return
         }
 
         val msg = when {
-            checking -> "Проверка обновления…"
             updates.apkMessage.isNotBlank() -> updates.apkMessage
             prefs.apkManifestUrl.isBlank() -> "Самообновление APK выключено: укажите источник обновлений"
-            else -> "Нажмите «Проверить обновления сейчас», чтобы узнать о новой версии"
+            else -> "Проверьте наличие новой версии Zapret TV."
         }
         apkStatus.text = msg
         val isErr = msg.startsWith("Не удалось") || msg.startsWith("Ошибка") || msg.startsWith("В манифесте")
-        apkStatus.setTextColor(
-            when {
-                checking -> Pal.BLUE
-                isErr -> Pal.AMBER
-                else -> Pal.MUTED
+        apkStatus.setTextColor(if (isErr) Pal.AMBER else Pal.MUTED)
+        if (prefs.apkManifestUrl.isNotBlank()) {
+            styleAction(apkPrimary, "Проверить и обновить", primary = true, danger = false)
+            apkPrimary.setOnClickListener {
+                AppController.checkAndInstallApkUpdate { activity.installApkUpdate() }
             }
-        )
+        }
     }
 }
