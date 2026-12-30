@@ -173,14 +173,15 @@ export class DiagnosticsRegistry {
 
   async fetch(request) {
     const url = new URL(request.url);
+    if (request.method === "GET" && url.pathname === "/health/pairing") return this.pairingHealth();
     if (request.method !== "POST") return jsonResponse({ ok: false, error: "method_not_allowed" }, 405);
     if (url.pathname === "/v1/pair") return this.pair(request);
     if (url.pathname === "/v1/upload") return this.upload(request);
     return jsonResponse({ ok: false, error: "not_found" }, 404);
   }
 
-  async loadPairingConfig() {
-    if (!this.env.GITHUB_TOKEN) return null;
+  async loadPairingConfigStatus() {
+    if (!this.env.GITHUB_TOKEN) return { config: null, status: "github_token_missing" };
     let response;
     try {
       response = await fetch(
@@ -197,12 +198,14 @@ export class DiagnosticsRegistry {
         }
       );
     } catch (_) {
-      return null;
+      return { config: null, status: "github_unreachable" };
     }
-    if (!response.ok) return null;
+    if (!response.ok) return { config: null, status: "github_http_" + response.status };
     try {
       const file = await response.json();
-      if (!file || file.encoding !== "base64" || typeof file.content !== "string") return null;
+      if (!file || file.encoding !== "base64" || typeof file.content !== "string") {
+        return { config: null, status: "invalid_pairing_file" };
+      }
       const config = JSON.parse(new TextDecoder().decode(fromBase64(file.content)));
       if (config.schema !== "zapret-diagnostics-pairing/v1" ||
           !/^[a-f0-9]{64}$/.test(config.hash || "") ||
@@ -211,14 +214,32 @@ export class DiagnosticsRegistry {
           !Number.isInteger(config.iterations) ||
           config.iterations < PAIRING_MIN_ITERATIONS ||
           config.iterations > PAIRING_MAX_ITERATIONS) {
-        return null;
+        return { config: null, status: "invalid_pairing_file" };
       }
       const salt = fromBase64Url(config.salt);
-      if (salt.length < 16 || salt.length > 32) return null;
-      return config;
+      if (salt.length < 16 || salt.length > 32) {
+        return { config: null, status: "invalid_pairing_file" };
+      }
+      return { config, status: "ready" };
     } catch (_) {
-      return null;
+      return { config: null, status: "invalid_pairing_file" };
     }
+  }
+
+  async loadPairingConfig() {
+    return (await this.loadPairingConfigStatus()).config;
+  }
+
+  async pairingHealth() {
+    if (!this.env.RATE_LIMIT_HMAC_SECRET) {
+      return jsonResponse({ ok: false, pairing: "rate_limit_secret_missing" }, 503);
+    }
+    const loaded = await this.loadPairingConfigStatus();
+    if (!loaded.config) return jsonResponse({ ok: false, pairing: loaded.status }, 503);
+    if (Math.floor(Date.now() / 1000) > loaded.config.expiresAt) {
+      return jsonResponse({ ok: false, pairing: "expired" }, 503);
+    }
+    return jsonResponse({ ok: true, pairing: "ready", expiresAt: loaded.config.expiresAt });
   }
 
   async pair(request) {
@@ -498,6 +519,10 @@ export default {
     const url = new URL(request.url);
     if (request.method === "GET" && url.pathname === "/health") {
       return jsonResponse({ ok: true, service: "zapret-tv-diagnostics" });
+    }
+    if (request.method === "GET" && url.pathname === "/health/pairing") {
+      const id = env.REGISTRY.idFromName("zapret-diagnoz-global");
+      return env.REGISTRY.get(id).fetch(new Request("https://registry/health/pairing"));
     }
     if (request.method !== "POST" ||
         (url.pathname !== "/v1/pair" && url.pathname !== "/v1/upload")) {

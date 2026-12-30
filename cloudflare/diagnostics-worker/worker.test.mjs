@@ -295,3 +295,34 @@ test("truncates deeply nested values and strips prototype-mutating keys", () => 
   assert.doesNotThrow(() => JSON.stringify(clean));
   assert.equal(Object.getPrototypeOf(clean.state), null);
 });
+
+test("reports safe pairing health without exposing credentials or the code", async () => {
+  const config = await makePairingConfig("123456789012");
+  const originalFetch = globalThis.fetch;
+  try {
+    const missingToken = makeRegistry({ RATE_LIMIT_HMAC_SECRET: PAIRING_SECRET });
+    let response = await missingToken.fetch(new Request("https://registry/health/pairing"));
+    assert.equal((await response.json()).pairing, "github_token_missing");
+
+    const missingRateSecret = makeRegistry({ GITHUB_TOKEN: "unit-test-token" });
+    response = await missingRateSecret.fetch(new Request("https://registry/health/pairing"));
+    assert.equal((await response.json()).pairing, "rate_limit_secret_missing");
+
+    globalThis.fetch = async () => new Response("forbidden", { status: 403 });
+    const forbidden = makeRegistry(pairEnvironment());
+    response = await forbidden.fetch(new Request("https://registry/health/pairing"));
+    assert.equal(response.status, 503);
+    assert.equal((await response.json()).pairing, "github_http_403");
+
+    globalThis.fetch = async () => pairingFileResponse(config);
+    const ready = makeRegistry(pairEnvironment());
+    response = await ready.fetch(new Request("https://registry/health/pairing"));
+    const body = await response.json();
+    assert.equal(response.status, 200);
+    assert.equal(body.pairing, "ready");
+    assert.equal("hash" in body, false);
+    assert.equal("salt" in body, false);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
