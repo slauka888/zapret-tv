@@ -185,3 +185,23 @@ A different public domain suffix is a stronger route test than merely changing t
 - If Pages is blocked too, use a custom domain or another hosting provider.
 
 **Status:** Accepted for Developer diagnostics only.
+
+
+## 2026-12-30 — Preserve Robolectric's repository fallback in CI
+
+**Context**
+Robolectric `4.14.1` was configured with a forced Maven Central URL. Push CI repeatedly failed while fetching Android runtime artifacts with `MavenArtifactFetcher` I/O exceptions, while a PR run on the same app source completed all tests.
+
+**Decision**
+- Upgrade the test dependency to Robolectric `4.18.1`, whose Maven dependency resolver falls back from Maven Central to Google's mirror.
+- Remove the explicit `robolectric.dependency.repo.url` and `repo.id` test system properties so Robolectric can select its normal repository list and fallback.
+- Keep all Robolectric tests enabled; do not skip smoke tests to make CI green.
+
+**Reason**
+The upstream resolver change directly addresses Maven Central rate limiting and preserves checksum-verified downloads from the alternate mirror.
+
+**Consequences**
+- The first CI attempt after this change verifies compatibility with the current Android Gradle Plugin / Gradle toolchain and all existing app smoke tests.
+- No production application behavior or packaged runtime dependencies are changed; this is test-only dependency configuration.
+
+**Status:** Accepted for Developer CI.

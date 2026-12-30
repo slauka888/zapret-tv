@@ -112,3 +112,11 @@ Diagnostics remain user-initiated and Developer-only. No automatic telemetry/rep
 - Push workflow #274 failed twice at `testDebugUnitTest`; all 11 failing AppSmokeTest cases report `MavenArtifactFetcher` -> network `IOException` while Robolectric fetched Android runtime artifacts. The Worker test step passed in both attempts. This is a test dependency fetch failure, not an app assertion or compiler failure.
 - No APK was published from the failed push run. Do not treat the PR artifact as a Developer channel release.
 - The next docs-only commit triggers a fresh full push workflow and the normal Developer prerelease job. It contains no source changes beyond the already validated `42758c...` app and Pages ingress configuration.
+
+
+## 2026-12-30 05:43 UTC — Robolectric dependency fallback for stable CI
+
+- Push workflow #274 on `42758cac...` failed twice in `:app:testDebugUnitTest`: 11 of 24 AppSmokeTest cases failed while `MavenArtifactFetcher` was downloading Robolectric Android runtime artifacts; all failed cases surfaced `IOException` from `HttpURLConnection`. The same exact source commit passed all 24 tests in PR workflow #275, including lint and Developer APK build.
+- Root cause was reinforced by the local build configuration: Robolectric `4.14.1` plus an explicit `robolectric.dependency.repo.url=https://repo.maven.apache.org/maven2` / repo ID forced a single Maven Central host and prevented the dependency resolver's fallback.
+- Verified upstream Robolectric `4.18.1` includes a Maven Central -> Google Maven mirror fallback when the default Central repository is unavailable; upstream change `a96f28107929ad51b94d89cc1386c057c045fa07` documents Central rate limiting as the reason.
+- Updated the test dependency to `4.18.1` and removed the explicit repository URL/ID override. Unit tests and Android SDK configuration otherwise unchanged. Next push run must pass exact-SHA Worker tests, all Robolectric tests, lint, Developer APK build, upload and the Developer publish job before declaring a build available.
