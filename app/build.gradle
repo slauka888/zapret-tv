@@ -109,7 +109,9 @@ android {
             useLegacyPackaging true
         }
         resources {
-            excludes += "META-INF/LICENSE.md"
+            // JavaMail and Android Activation both ship license/notice files.
+            // Merge duplicates so the APK retains both projects' legal notices.
+            merges += ["META-INF/LICENSE.md", "META-INF/NOTICE.md"]
         }
     }
     testOptions {
