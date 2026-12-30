@@ -108,6 +108,9 @@ android {
         jniLibs {
             useLegacyPackaging true
         }
+        resources {
+            excludes += "META-INF/LICENSE.md"
+        }
     }
     testOptions {
         unitTests {
