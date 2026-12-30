@@ -141,3 +141,25 @@ The Android client intentionally maps several backend setup failures to one priv
 - Repair Worker bindings or private-repository token access based on the returned status, then refresh the pairing code only after the endpoint reports `ready`.
 
 **Status:** Accepted for Developer diagnostics.
+
+
+## 2026-12-30 — Alternate hostname for Developer diagnostics ingress
+
+**Context**
+The primary `workers.dev` hostname received an earlier request on the pre-v12 Worker, but the later TV attempt did not produce an incoming Worker event after v12 was deployed. The precise failure before the edge is not yet known.
+
+**Decision**
+- Keep the primary diagnostics Worker and its Durable Object registry unchanged.
+- Add a second account `workers.dev` hostname using a tiny Worker and an internal Cloudflare Service Binding to the primary Worker.
+- Point only the Developer APK at the alternate hostname. Keep Stable endpoint blank.
+- Do not duplicate secrets, device registry state, pairing configuration, or upload logic in the alias.
+
+**Reason**
+A distinct hostname may avoid filtering tied to the original Worker hostname while preserving the same authenticated backend and data store.
+
+**Consequences**
+- This is only a hostname-specific workaround. It will not bypass filtering of the entire `workers.dev` suffix or Cloudflare edge.
+- A real custom domain requires a DNS zone on the Cloudflare account; none is currently connected.
+- If the alternate route also fails before the Worker, provision a custom domain or a different hosting provider before asking the user to repeat diagnostics.
+
+**Status:** Accepted for Developer diagnostics only.

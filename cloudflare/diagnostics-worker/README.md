@@ -1,8 +1,6 @@
 # Zapret TV diagnostics Worker
 
-This Worker is the only network entry point used by the Developer APK. It writes
-reports only to the private repository slauka888/zapret-diagnoz and has no access
-to the Zapret TV source repository.
+The primary Worker writes reports only to the private repository slauka888/zapret-diagnoz and has no access to the Zapret TV source repository. The Developer APK currently uses a second hostname, `zapret-tv-diagnostics-alt.<account-subdomain>.workers.dev`, as an alternate ingress. That small Worker forwards requests through a Cloudflare Service Binding to the primary Worker; it has no GitHub token, Durable Object storage, or independent report logic.
 
 ## Required configuration
 
@@ -62,3 +60,10 @@ Revoke an individual device by deleting its device:<device-id> record from the
 Durable Object storage in the Cloudflare dashboard. To add another device,
 provision a fresh 12-digit code and a future expiry. Rotate GITHUB_TOKEN when
 it expires or is revoked. Never place secrets in issues, logs or this repository.
+
+
+## Alternate ingress
+
+The alternate ingress is deployed from `wrangler-alt.toml` and `alt-ingress.js`. It must remain a simple request forwarder using the `ORIGIN` service binding to `zapret-tv-diagnostics`. It shares the primary Worker's Durable Object, GitHub secret, and rate-limit secret through an internal service invocation; do not copy secrets or create a second registry.
+
+This alternate hostname can help when filtering targets only the original Worker hostname. It still uses the account's `workers.dev` domain; if the entire `workers.dev` domain or Cloudflare edge is blocked, a custom domain on a connected Cloudflare zone will be required. The current account has no connected DNS zones.

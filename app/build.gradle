@@ -74,7 +74,7 @@ android {
             proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"
         }
         debug {
-            buildConfigField "String", "DIAGNOSTICS_UPLOAD_URL", "\"https://zapret-tv-diagnostics.grizzled-bite.workers.dev\""
+            buildConfigField "String", "DIAGNOSTICS_UPLOAD_URL", "\"https://zapret-tv-diagnostics-alt.grizzled-bite.workers.dev\""
             buildConfigField "int", "DEVELOPER_BUILD_NUMBER", "${developerBuildNumber}"
             applicationIdSuffix ".debug"
             versionNameSuffix "-dev.${developerBuildNumber}"

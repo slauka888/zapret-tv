@@ -32,7 +32,7 @@ Known test device: HARTENS HTY-55UHD06B-S2, Android 9, 32-bit ARM (`armeabi-v7a`
 ## Developer diagnostics — active investigation
 
 - Developer settings have one user-initiated action, **Отправить диагностику**. Stable has no diagnostics row and its endpoint is blank.
-- Backend: Worker `zapret-tv-diagnostics`, URL `https://zapret-tv-diagnostics.grizzled-bite.workers.dev`, latest deployed Worker version #10 (`56a2f656-d5a7-4eab-9bd3-e9a11fd551ed`).
+- Backend: primary Worker `zapret-tv-diagnostics`, URL `https://zapret-tv-diagnostics.grizzled-bite.workers.dev`; alternate ingress `https://zapret-tv-diagnostics-alt.grizzled-bite.workers.dev` forwards internally to the primary Worker.
 - Worker bindings: Durable Object `REGISTRY` namespace `417dc63e807e433191a8a5086f46aa58`, secrets `GITHUB_TOKEN` and `RATE_LIMIT_HMAC_SECRET` are present as `secret_text`.
 - Pairing control file exists in private repo `slauka888/zapret-diagnoz` at `.control/active-pairing.json`; it stores only a salted PBKDF2 digest, salt, iteration count and expiry, never the raw code.
 - The private diagnostics repo had no `reports/YYYY/MM/DD/` entries at the last check. It is unknown whether the TV's pairing stage succeeded before its upload failed; do not assume the one-time code is unused. Check pairing expiry and issue a new code only if the app prompts again.
@@ -83,3 +83,14 @@ Diagnostics remain user-initiated and Developer-only. No automatic telemetry/rep
 - Current source commit for this logging change: `518a905365cf5a16688da305eca04086c9958d26`; its Worker test step passed in push run #52685298782, while Android tests/build were still running at last check.
 - Cloudflare invocation logs are temporarily enabled with full request sampling to capture the safe error reason for one more pairing attempt. Disable observability after diagnosis. Log metadata includes client network metadata; do not repeat it.
 - The last HTTP 503 occurred before the logging version was deployed. One additional attempt with the same code is needed to capture the reason. A 503 in current code path occurs before pairing code consumption, so the current code remains eligible if its expiry has not passed. Avoid issuing another code until the backend cause is fixed.
+
+
+## 2026-12-30 05:32 UTC — Alternate diagnostics ingress after missing TV requests
+
+- Branch head before this change: `118c7eaa43ef2eb4958fdce8a41b002bc6fc7e00`; PR #3 remains open Draft and unmerged. Stable `master` is untouched.
+- Cloudflare primary Worker v12 `bb41c399-2658-4a4d-9763-96288d902271` remains deployed at 100%.
+- Persisted events from immediately after v12 deployment contain no incoming TV `POST /v1/pair` or `POST /v1/upload`; only internal Durable Object SQL diagnostic calls. The last confirmed TV request is still the pre-v12 v11 `POST /v1/pair` that returned HTTP 503. Do not attribute that old response to v12.
+- Cloudflare account has no connected DNS zones, so a custom hostname could not be attached. A reversible alternate Worker `zapret-tv-diagnostics-alt` was deployed at 100% on the account's `workers.dev` subdomain. It uses one service binding (`ORIGIN`) to forward to the primary Worker and has no copied secrets or separate storage.
+- Developer build config is switched to the alternate hostname. This is a hostname-specific workaround, not proof that the user's network can reach the new hostname; the `workers.dev` suffix and Cloudflare edge are still shared.
+- Observability is still temporarily enabled at 100% sampling for the next controlled verification; disable it after the route is confirmed or investigation ends. Do not expose request IP/geolocation metadata.
+- Next: exact-SHA CI and Developer prerelease for this commit. If the alternate hostname also produces no Worker request, a custom domain outside `workers.dev` will be needed; the current Cloudflare account has no DNS zone to provide one.

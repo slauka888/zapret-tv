@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import alternateIngress from "./alt-ingress.js";
 import {
   DiagnosticsRegistry,
   derivePairingCodeHash,
@@ -325,4 +326,29 @@ test("reports safe pairing health without exposing credentials or the code", asy
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+
+test("alternate ingress forwards requests to the primary Worker service binding", async () => {
+  const incoming = new Request("https://alternate.example/v1/upload", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ marker: "forwarded" })
+  });
+  let forwarded;
+  const origin = {
+    async fetch(request) {
+      forwarded = request;
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { "content-type": "application/json" }
+      });
+    }
+  };
+
+  const response = await alternateIngress.fetch(incoming, { ORIGIN: origin });
+  assert.equal(response.status, 200);
+  assert.equal(forwarded.method, "POST");
+  assert.equal(new URL(forwarded.url).pathname, "/v1/upload");
+  assert.deepEqual(await forwarded.json(), { marker: "forwarded" });
 });

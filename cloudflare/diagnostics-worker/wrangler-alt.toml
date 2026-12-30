@@ -1,0 +1,9 @@
+name = "zapret-tv-diagnostics-alt"
+main = "alt-ingress.js"
+compatibility_date = "2026-12-29"
+workers_dev = true
+
+[[services]]
+binding = "ORIGIN"
+service = "zapret-tv-diagnostics"
+environment = "production"
