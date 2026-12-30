@@ -229,3 +229,6 @@ Google Sign-In/OAuth requires OAuth client setup and an interactive token lifecy
 - SMTP acceptance means Gmail accepted the message for delivery; it does not prove inbox delivery.
 
 **Status:** Accepted for Developer diagnostics; supersedes the Worker pairing/upload decisions for the Android app path.
+
+
+**Stable isolation addendum (2026-12-30):** The Gmail sender and configuration dialog are compiled only from the Android debug source set; JavaMail is a debugImplementation dependency. Stable release has a no-op UI stub, so it does not package the mail library or sender implementation.

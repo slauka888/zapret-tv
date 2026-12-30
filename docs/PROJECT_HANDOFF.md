@@ -134,3 +134,8 @@ Diagnostics remain user-initiated and Developer-only. No automatic telemetry/rep
 - Push workflow run #52720692081 and PR workflow #52720699502 were queued/in progress when this note was first written; verify current exact-SHA workflow state before release.
 - Device-side mail delivery remains untested until a Google App Password is entered locally on the TV. Never request the App Password in chat.
 - Next: inspect exact-SHA CI results, resolve failures, and verify the resulting Developer prerelease asset.
+
+
+### Developer-only source-set isolation
+
+The Gmail SMTP uploader and settings dialog now live in src/debug/java; the mail dependency is debugImplementation. Stable release gets only a no-op DiagnosticsDialog stub in src/release/java, so the Stable APK does not package JavaMail or the diagnostics sender. This change is part of the same Gmail feature work and does not touch master.
