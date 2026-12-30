@@ -104,3 +104,11 @@ Diagnostics remain user-initiated and Developer-only. No automatic telemetry/rep
 - Developer-only `DIAGNOSTICS_UPLOAD_URL` is now changed to the Pages hostname. Stable endpoint remains blank.
 - Previous `zapret-tv-diagnostics-alt.workers.dev` alias remains available as fallback; all ingress options share the same backend.
 - Deployment is verified via Cloudflare API. External HTTP reachability from TV network is not yet proven. Exact-SHA CI and Developer prerelease are required before app installation.
+
+
+## 2026-12-30 05:41 UTC — CI retry after transient Maven download failures
+
+- Exact code commit `42758cac81951f6ac8bfaae021d7354c92049dc7` completed the full PR workflow #275 successfully: Worker tests, all 24 Robolectric unit tests, lint, Developer APK build and artifact upload.
+- Push workflow #274 failed twice at `testDebugUnitTest`; all 11 failing AppSmokeTest cases report `MavenArtifactFetcher` -> network `IOException` while Robolectric fetched Android runtime artifacts. The Worker test step passed in both attempts. This is a test dependency fetch failure, not an app assertion or compiler failure.
+- No APK was published from the failed push run. Do not treat the PR artifact as a Developer channel release.
+- The next docs-only commit triggers a fresh full push workflow and the normal Developer prerelease job. It contains no source changes beyond the already validated `42758c...` app and Pages ingress configuration.
