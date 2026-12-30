@@ -147,15 +147,22 @@ class SettingsScreen(activity: MainActivity) : BaseScreen(activity) {
         ) { confirmResetTests() }
         content.addView(resetRow)
 
-        // Diagnostics upload is deliberately absent from Stable builds.
-        if (BuildConfig.DEBUG && BuildConfig.DIAGNOSTICS_UPLOAD_URL.isNotBlank()) {
+        // Diagnostics are available only in the dedicated Developer package.
+        if (BuildConfig.DEBUG && BuildConfig.APPLICATION_ID == "com.zapret.tv.debug") {
             content.addView(sectionTitle("ДИАГНОСТИКА", top = 14, bottom = 8))
             val diagnosticsRow = rowCard(
-                "Отправить диагностику", "в закрытый репозиторий",
-                "Отчёт отправляется напрямую в закрытый репозиторий. При первом использовании потребуется одноразовый код сопряжения.",
+                "Отправить диагностику", "на Gmail",
+                "Отправить отчёт письмом через Gmail. JSON-файл будет приложен к письму.",
                 11.5f
             ) { DiagnosticsDialog.show(activity) }
             content.addView(diagnosticsRow)
+
+            val gmailSettingsRow = rowCard(
+                "Настроить Gmail", "почта и пароль приложения",
+                "Указать отправителя и получателя, сохранить пароль приложения на этом телевизоре.",
+                11.5f
+            ) { DiagnosticsDialog.configure(activity) }
+            content.addView(gmailSettingsRow)
         }
 
         // ------------------------------------------------------------ energy
