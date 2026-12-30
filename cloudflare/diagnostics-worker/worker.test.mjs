@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import alternateIngress from "./alt-ingress.js";
+import pagesIngress from "./pages-ingress.js";
 import {
   DiagnosticsRegistry,
   derivePairingCodeHash,
@@ -351,4 +352,28 @@ test("alternate ingress forwards requests to the primary Worker service binding"
   assert.equal(forwarded.method, "POST");
   assert.equal(new URL(forwarded.url).pathname, "/v1/upload");
   assert.deepEqual(await forwarded.json(), { marker: "forwarded" });
+});
+
+
+test("Pages ingress forwards requests through its service binding", async () => {
+  const incoming = new Request("https://pages.example/v1/pair", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ code: "000000000000", publicKey: "test-key" })
+  });
+  let forwarded;
+  const origin = {
+    async fetch(request) {
+      forwarded = request;
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { "content-type": "application/json" }
+      });
+    }
+  };
+  const response = await pagesIngress.fetch(incoming, { ORIGIN: origin });
+  assert.equal(response.status, 200);
+  assert.equal(forwarded.method, "POST");
+  assert.equal(new URL(forwarded.url).pathname, "/v1/pair");
+  assert.deepEqual(await forwarded.json(), { code: "000000000000", publicKey: "test-key" });
 });

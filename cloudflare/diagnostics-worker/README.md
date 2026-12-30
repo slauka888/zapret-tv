@@ -1,6 +1,6 @@
 # Zapret TV diagnostics Worker
 
-The primary Worker writes reports only to the private repository slauka888/zapret-diagnoz and has no access to the Zapret TV source repository. The Developer APK currently uses a second hostname, `zapret-tv-diagnostics-alt.<account-subdomain>.workers.dev`, as an alternate ingress. That small Worker forwards requests through a Cloudflare Service Binding to the primary Worker; it has no GitHub token, Durable Object storage, or independent report logic.
+The primary Worker writes reports only to the private repository slauka888/zapret-diagnoz and has no access to the Zapret TV source repository. The Developer APK uses `https://zapret-tv-diagnostics-edge.pages.dev` as its public ingress. Cloudflare Pages Functions forwards requests through a Service Binding to the primary Worker; it has no GitHub token, Durable Object storage, or independent report logic. A second `workers.dev` Worker alias is retained only as an unused fallback.
 
 ## Required configuration
 
@@ -67,3 +67,12 @@ it expires or is revoked. Never place secrets in issues, logs or this repository
 The alternate ingress is deployed from `wrangler-alt.toml` and `alt-ingress.js`. It must remain a simple request forwarder using the `ORIGIN` service binding to `zapret-tv-diagnostics`. It shares the primary Worker's Durable Object, GitHub secret, and rate-limit secret through an internal service invocation; do not copy secrets or create a second registry.
 
 This alternate hostname can help when filtering targets only the original Worker hostname. It still uses the account's `workers.dev` domain; if the entire `workers.dev` domain or Cloudflare edge is blocked, a custom domain on a connected Cloudflare zone will be required. The current account has no connected DNS zones.
+
+
+## Pages ingress deployment
+
+- Pages project: `zapret-tv-diagnostics-edge`, production hostname `zapret-tv-diagnostics-edge.pages.dev`.
+- Production Service Binding: `ORIGIN` -> `zapret-tv-diagnostics` (production).
+- Advanced-mode `_worker.js` source is kept in `pages-ingress.js`; `pages-routes.json` sends all request paths through that function. Deploy direct uploads with `manifest: {}` and these two files. The project has no Git repository connection, static assets, or secrets.
+- This uses the separate `pages.dev` suffix. Pairing, device keys, quotas, rate limiting and report storage remain in the primary Worker and existing Durable Object/private repository.
+- The Cloudflare Pages API reported the production deployment stage as successful. User-network reachability has not yet been physically verified.

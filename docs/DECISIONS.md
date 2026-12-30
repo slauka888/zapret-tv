@@ -163,3 +163,25 @@ A distinct hostname may avoid filtering tied to the original Worker hostname whi
 - If the alternate route also fails before the Worker, provision a custom domain or a different hosting provider before asking the user to repeat diagnostics.
 
 **Status:** Accepted for Developer diagnostics only.
+
+
+## 2026-12-30 — Use Pages.dev as the Developer diagnostics public ingress
+
+**Context**
+The primary and alternate Worker hostnames both use the `workers.dev` suffix. A filter may target that suffix rather than a single hostname; this Cloudflare account has no connected DNS zone available for a custom hostname.
+
+**Decision**
+- Use a Cloudflare Pages project hostname under `pages.dev` as the Developer APK's public ingress.
+- Route all request paths to a minimal advanced-mode Pages Function and forward internally through Service Binding `ORIGIN` to the existing diagnostics Worker.
+- Keep pairing, Durable Object state, secrets, rate limiting and GitHub writes exclusively in the primary Worker.
+- Keep the Stable application's endpoint blank.
+
+**Reason**
+A different public domain suffix is a stronger route test than merely changing the hostname within `workers.dev`, without duplicating credentials or device state.
+
+**Consequences**
+- Keep `pages-ingress.js` a transparent request proxy and test method/path/body preservation.
+- Successful Cloudflare deployment does not prove reachability from the user's network; require a real client attempt before declaring the issue solved.
+- If Pages is blocked too, use a custom domain or another hosting provider.
+
+**Status:** Accepted for Developer diagnostics only.

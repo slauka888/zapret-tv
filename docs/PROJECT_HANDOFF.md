@@ -94,3 +94,13 @@ Diagnostics remain user-initiated and Developer-only. No automatic telemetry/rep
 - Developer build config is switched to the alternate hostname. This is a hostname-specific workaround, not proof that the user's network can reach the new hostname; the `workers.dev` suffix and Cloudflare edge are still shared.
 - Observability is still temporarily enabled at 100% sampling for the next controlled verification; disable it after the route is confirmed or investigation ends. Do not expose request IP/geolocation metadata.
 - Next: exact-SHA CI and Developer prerelease for this commit. If the alternate hostname also produces no Worker request, a custom domain outside `workers.dev` will be needed; the current Cloudflare account has no DNS zone to provide one.
+
+
+## 2026-12-30 05:35 UTC — Pages.dev diagnostics ingress
+
+- Cloudflare Pages project `zapret-tv-diagnostics-edge` was created; stable project hostname: `https://zapret-tv-diagnostics-edge.pages.dev`.
+- Production deployment `2e272099-5964-4e63-8bcf-5c41017ab0bf` reached `deploy: success`. Production Service Binding `ORIGIN` -> primary Worker `zapret-tv-diagnostics`; no new secrets or storage resources.
+- Advanced-mode `_worker.js` forwards to the primary Worker; `_routes.json` includes `/*`, excludes none, manifest is empty. The project API reports the Pages hostname and a deployment-specific hostname `https://2e272099.zapret-tv-diagnostics-edge.pages.dev`.
+- Developer-only `DIAGNOSTICS_UPLOAD_URL` is now changed to the Pages hostname. Stable endpoint remains blank.
+- Previous `zapret-tv-diagnostics-alt.workers.dev` alias remains available as fallback; all ingress options share the same backend.
+- Deployment is verified via Cloudflare API. External HTTP reachability from TV network is not yet proven. Exact-SHA CI and Developer prerelease are required before app installation.
