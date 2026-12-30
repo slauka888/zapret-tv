@@ -10,13 +10,32 @@ data class Strategy(
     val enabled: Boolean = true
 )
 
+data class ServiceTestTargets(
+    val serviceId: String,
+    val serviceName: String,
+    val priority: Int,
+    val targets: List<String>
+)
+
+data class ServiceProbeSummary(
+    val serviceName: String,
+    val passed: Int,
+    val total: Int,
+    val avgMs: Int,
+    val score: Long
+)
+
 data class StrategyResult(
     val strategyId: String,
     val passed: Int,
     val total: Int,
     val avgMs: Int,
     val score: Long,
-    val updatedAt: Long
+    val updatedAt: Long,
+    val serviceResults: Map<String, ServiceProbeSummary> = emptyMap(),
+    val diagnosticProbeCount: Int = 0,
+    val diagnosticHttpResponses: Int = 0,
+    val diagnosticHttpStatusCounts: Map<Int, Int> = emptyMap()
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("id", strategyId)
@@ -25,17 +44,64 @@ data class StrategyResult(
         put("avgMs", avgMs)
         put("score", score)
         put("updatedAt", updatedAt)
+        put("cdnProbeCount", diagnosticProbeCount)
+        put("cdnHttpResponses", diagnosticHttpResponses)
+        put("cdnHttpStatusCounts", JSONObject().apply {
+            for ((status, count) in diagnosticHttpStatusCounts) put(status.toString(), count)
+        })
+        put("services", JSONObject().apply {
+            for ((id, summary) in serviceResults) {
+                put(id, JSONObject().apply {
+                    put("name", summary.serviceName)
+                    put("passed", summary.passed)
+                    put("total", summary.total)
+                    put("avgMs", summary.avgMs)
+                    put("score", summary.score)
+                })
+            }
+        })
     }
 
     companion object {
-        fun fromJson(o: JSONObject): StrategyResult = StrategyResult(
-            strategyId = o.optString("id"),
-            passed = o.optInt("passed"),
-            total = o.optInt("total"),
-            avgMs = o.optInt("avgMs"),
-            score = o.optLong("score"),
-            updatedAt = o.optLong("updatedAt")
-        )
+        fun fromJson(o: JSONObject): StrategyResult {
+            val perService = LinkedHashMap<String, ServiceProbeSummary>()
+            val cdnStatuses = LinkedHashMap<Int, Int>()
+            val rawCdnStatuses = o.optJSONObject("cdnHttpStatusCounts")
+            if (rawCdnStatuses != null) {
+                val statusKeys = rawCdnStatuses.keys()
+                while (statusKeys.hasNext()) {
+                    val status = statusKeys.next().toIntOrNull() ?: continue
+                    cdnStatuses[status] = rawCdnStatuses.optInt(status.toString())
+                }
+            }
+            val services = o.optJSONObject("services")
+            if (services != null) {
+                val keys = services.keys()
+                while (keys.hasNext()) {
+                    val id = keys.next()
+                    val item = services.optJSONObject(id) ?: continue
+                    perService[id] = ServiceProbeSummary(
+                        serviceName = item.optString("name", id),
+                        passed = item.optInt("passed"),
+                        total = item.optInt("total"),
+                        avgMs = item.optInt("avgMs"),
+                        score = item.optLong("score")
+                    )
+                }
+            }
+            return StrategyResult(
+                strategyId = o.optString("id"),
+                passed = o.optInt("passed"),
+                total = o.optInt("total"),
+                avgMs = o.optInt("avgMs"),
+                score = o.optLong("score"),
+                updatedAt = o.optLong("updatedAt"),
+                serviceResults = perService,
+                diagnosticProbeCount = o.optInt("cdnProbeCount"),
+                diagnosticHttpResponses = o.optInt("cdnHttpResponses"),
+                diagnosticHttpStatusCounts = cdnStatuses
+            )
+        }
     }
 }
 

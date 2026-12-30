@@ -9,6 +9,10 @@ import java.io.FileDescriptor
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.nio.ByteBuffer
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 
 /**
  * Проксирует IP-пакеты между TUN-интерфейсом и hev-socks5-tunnel через AF_UNIX SOCK_DGRAM socket pair.
@@ -72,7 +76,7 @@ class IcmpTunnelProxy(
         val hevFdInt = hs.detachFd()
         val hevThread = Thread({
             val rc = try {
-                NativeEngine.nativeStartTunnelWithQuicBlock(config, hevFdInt, 1) // blockQuic=1
+                NativeEngine.nativeStartTunnel(config, hevFdInt) // QUIC уже блокируется выше, в Kotlin TUN-pump
             } catch (t: Throwable) {
                 Log.e(TAG, "hev tunnel crashed", t)
                 -99
@@ -117,18 +121,11 @@ class IcmpTunnelProxy(
                             // DNS (UDP:53) -> DoH
                             if (dstPort == 53 && dnsPayloadLen > 0) {
                                 Log.d(TAG, "Intercepted DNS query ($dnsPayloadLen bytes) -> DoH")
-                                val dnsQuery = ByteArray(dnsPayloadLen)
-                                System.arraycopy(buf, dnsPayloadOffset, dnsQuery, 0, dnsPayloadLen)
-                                val dnsResponse = dohClient.resolve(dnsQuery)
-                                if (dnsResponse != null) {
-                                    val reply = buildDnsReplyPacket(buf, len, ihl, dnsResponse)
-                                    if (reply != null) {
-                                        synchronized(tunOut) {
-                                            tunOut.write(reply)
-                                        }
-                                    }
-                                }
-                                continue // Не пропускаем DNS в hev
+                                val originalPacket = buf.copyOf(len)
+                                val dnsQuery = originalPacket.copyOfRange(dnsPayloadOffset, len)
+                                resolveDnsAsync(originalPacket, ihl, dnsQuery, tunOut, hevOut)
+                                // Never wait for the remote DoH request on the TUN pump thread.
+                                continue
                             }
 
                             // QUIC (UDP:443) -> ICMP Port Unreachable
@@ -167,7 +164,9 @@ class IcmpTunnelProxy(
 
                 // Все остальные пакеты -> hev
                 try {
-                    hevOut.write(buf, 0, len)
+                    synchronized(hevOut) {
+                        hevOut.write(buf, 0, len)
+                    }
                 } catch (e: Exception) {
                     break
                 }
@@ -191,6 +190,65 @@ class IcmpTunnelProxy(
             }
         }, "HevToTunPump").apply { isDaemon = true }
         hevToTunThread?.start()
+    }
+
+    /**
+     * Resolve DNS off the TUN pump thread so a slow DoH request cannot stall
+     * unrelated TCP/UDP packets. The bounded queue prevents unbounded growth;
+     * on DoH failure or saturation, preserve the original DNS datagram and let
+     * hev/ByeDPI handle it through the configured SOCKS5 UDP path.
+     */
+    private val dnsExecutor = ThreadPoolExecutor(
+        2,
+        2,
+        0L,
+        TimeUnit.MILLISECONDS,
+        ArrayBlockingQueue<Runnable>(64),
+        { task -> Thread(task, "zapret-doh").apply { isDaemon = true } },
+        ThreadPoolExecutor.AbortPolicy()
+    )
+
+    private fun resolveDnsAsync(
+        originalPacket: ByteArray,
+        ihl: Int,
+        dnsQuery: ByteArray,
+        tunOut: FileOutputStream,
+        hevOut: FileOutputStream
+    ) {
+        val packetLength = originalPacket.size
+        try {
+            dnsExecutor.execute {
+                if (!running) return@execute
+                val dnsResponse = dohClient.resolve(dnsQuery)
+                if (!running) return@execute
+
+                val reply = dnsResponse?.let {
+                    buildDnsReplyPacket(originalPacket, packetLength, ihl, it)
+                }
+                try {
+                    if (reply != null) {
+                        synchronized(tunOut) {
+                            if (running) tunOut.write(reply)
+                        }
+                    } else {
+                        synchronized(hevOut) {
+                            if (running) hevOut.write(originalPacket)
+                        }
+                    }
+                } catch (t: Throwable) {
+                    if (running) Log.w(TAG, "Could not deliver asynchronous DNS result", t)
+                }
+            }
+        } catch (_: RejectedExecutionException) {
+            Log.w(TAG, "DoH queue is full; forwarding DNS through hev")
+            try {
+                synchronized(hevOut) {
+                    if (running) hevOut.write(originalPacket)
+                }
+            } catch (t: Throwable) {
+                if (running) Log.w(TAG, "Could not forward DNS through hev", t)
+            }
+        }
     }
 
     /**
@@ -260,6 +318,7 @@ class IcmpTunnelProxy(
 
     fun stop() {
         running = false
+        dnsExecutor.shutdownNow()
         tunToHevThread?.interrupt()
         hevToTunThread?.interrupt()
         try { kotlinSidePfd?.close() } catch (_: Throwable) {}

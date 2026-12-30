@@ -171,9 +171,13 @@ class UpdatesScreen(activity: MainActivity) : BaseScreen(activity) {
         content.addView(apkCard)
 
         manifestRow = rowCard(
-            "URL манифеста APK",
-            "не задан",
-            "JSON {\"versionCode\":2,\"versionName\":\"1.1.0\",\"apkUrl\":\"https://…/zapret-tv.apk\",\"notes\":\"…\"}\nили ссылка GitHub API …/releases/latest. Пусто — самообновление выключено.",
+            "Источник обновлений APK",
+            if (BuildConfig.DEBUG) "GitHub Developer Builds" else "GitHub Releases",
+            if (BuildConfig.DEBUG) {
+                "Тестовая версия автоматически проверяет последние Developer-сборки проекта. Стабильный релиз обновляется отдельно."
+            } else {
+                "Стабильная версия проверяет опубликованные GitHub Releases проекта."
+            } + " Можно указать собственный JSON/API URL; очистите поле, чтобы отключить самообновление APK.",
             12f
         ) { openManifestDialog() }.apply {
             layoutParams = LinearLayout.LayoutParams(
@@ -198,7 +202,7 @@ class UpdatesScreen(activity: MainActivity) : BaseScreen(activity) {
 
         content.addView(text(
             activity,
-            "Для установки APK разрешите Zapret TV установку неизвестных приложений (Настройки Android → Безопасность → Установка неизвестных приложений). Настройки, стратегии и свои сервисы сохраняются. Проверка и загрузка идут напрямую по HTTPS, установку вы подтверждаете сами.",
+            "Для установки APK разрешите Zapret TV установку неизвестных приложений (Настройки Android → Безопасность → Установка неизвестных приложений). Настройки, стратегии и свои сервисы сохраняются. Проверка и загрузка идут по HTTPS: при работающем локальном SOCKS используется он, иначе — прямое соединение. Установку вы подтверждаете сами.",
             11.5f, Pal.DIM
         ).apply {
             setMargins(activity.dp(4), activity.dp(12), activity.dp(4), activity.dp(8))
@@ -232,19 +236,19 @@ class UpdatesScreen(activity: MainActivity) : BaseScreen(activity) {
         showInputDialog(
             activity,
             "URL манифеста APK",
-            "Прямая ссылка на JSON с версией и ссылкой на APK либо на GitHub Releases API (/releases/latest). Оставьте пустым, чтобы отключить самообновление APK.",
+            "По умолчанию используется GitHub Releases проекта Zapret TV. Можно указать собственный JSON или GitHub Releases API URL. Очистите поле, чтобы отключить самообновление APK.",
             initial = prefs.apkManifestUrl,
             hint = "https://example.com/zapret-tv-update.json",
             inputTypeFlags = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI,
             positiveLabel = "Сохранить",
             validate = { value ->
-                if (value.isNotEmpty() && !value.startsWith("http://", true) && !value.startsWith("https://", true)) {
-                    "Ссылка должна начинаться с http:// или https://"
+                if (value.isNotEmpty() && !value.startsWith("https://", true)) {
+                    "Для обновлений APK нужна HTTPS-ссылка"
                 } else null
             }
         ) { value ->
             prefs.apkManifestUrl = value
-            AppController.toast(if (value.isEmpty()) "URL манифеста очищен" else "URL манифеста сохранён")
+            AppController.toast(if (value.isEmpty()) "Самообновление APK выключено" else "Источник обновлений APK сохранён")
             refresh()
             manifestRow.post { manifestRow.requestFocus() }
         }
@@ -289,8 +293,14 @@ class UpdatesScreen(activity: MainActivity) : BaseScreen(activity) {
         val checking = AppController.updateChecking
 
         versionTitle.text = "Zapret TV ${BuildConfig.VERSION_NAME}"
-        versionMeta.text = "код ${BuildConfig.VERSION_CODE} • движок ByeDPI + hev-socks5-tunnel\n" +
-                "ABI: arm64-v8a / armeabi-v7a / x86_64 • minSdk 24 • targetSdk 34"
+        val shownVersionCode = if (BuildConfig.DEBUG) 100000 + BuildConfig.DEVELOPER_BUILD_NUMBER else BuildConfig.VERSION_CODE
+        val channel = if (BuildConfig.DEBUG) {
+            "DEVELOPER • CI #${BuildConfig.DEVELOPER_BUILD_NUMBER} • commit ${BuildConfig.BUILD_COMMIT}"
+        } else {
+            "STABLE • commit ${BuildConfig.BUILD_COMMIT}"
+        }
+        versionMeta.text = "код $shownVersionCode • $channel\n" +
+                "Движок ByeDPI + hev-socks5-tunnel • ABI: arm64-v8a / armeabi-v7a / x86_64"
         checkButton.text = if (checking) "Проверка обновлений…" else "Проверить обновления сейчас"
         summaryText.text = when {
             checking -> "Проверка источников и манифеста APK…"
@@ -306,7 +316,15 @@ class UpdatesScreen(activity: MainActivity) : BaseScreen(activity) {
         autoUpdateValue.text = if (prefs.autoUpdate) "ВКЛ" else "ВЫКЛ"
         autoUpdateValue.setTextColor(if (prefs.autoUpdate) Pal.ACCENT else Pal.MUTED)
 
-        manifestValue.text = if (prefs.apkManifestUrl.isBlank()) "не задан" else shortUrl(prefs.apkManifestUrl)
+        manifestValue.text = when {
+            prefs.apkManifestUrl.isBlank() -> "выключено"
+            prefs.usesDefaultApkManifestUrl -> if (BuildConfig.DEBUG) {
+                "GitHub Developer • по умолчанию"
+            } else {
+                "GitHub Releases • по умолчанию"
+            }
+            else -> shortUrl(prefs.apkManifestUrl)
+        }
         manifestValue.setTextColor(if (prefs.apkManifestUrl.isBlank()) Pal.MUTED else Pal.ACCENT)
 
         errorsCard.visibility = View.GONE
@@ -366,6 +384,13 @@ class UpdatesScreen(activity: MainActivity) : BaseScreen(activity) {
             return
         }
 
+        if (checking) {
+            apkStatus.text = "Проверяю последнюю версию Zapret TV…"
+            apkStatus.setTextColor(Pal.BLUE)
+            hideAction(apkPrimary)
+            return
+        }
+
         if (info != null) {
             val err = updates.downloadError
             if (err != null) {
@@ -383,28 +408,29 @@ class UpdatesScreen(activity: MainActivity) : BaseScreen(activity) {
             }
             styleAction(
                 apkPrimary,
-                if (err != null) "Повторить загрузку" else "Скачать APK",
+                "Обновить сейчас",
                 primary = true,
                 danger = false
             )
-            apkPrimary.setOnClickListener { AppController.downloadApkUpdate() }
+            apkPrimary.setOnClickListener {
+                AppController.checkAndInstallApkUpdate { activity.installApkUpdate() }
+            }
             return
         }
 
         val msg = when {
-            checking -> "Проверка обновления…"
             updates.apkMessage.isNotBlank() -> updates.apkMessage
-            prefs.apkManifestUrl.isBlank() -> "Самообновление APK не настроено: укажите URL манифеста"
-            else -> "Нажмите «Проверить обновления сейчас», чтобы узнать о новой версии"
+            prefs.apkManifestUrl.isBlank() -> "Самообновление APK выключено: укажите источник обновлений"
+            else -> "Проверьте наличие новой версии Zapret TV."
         }
         apkStatus.text = msg
         val isErr = msg.startsWith("Не удалось") || msg.startsWith("Ошибка") || msg.startsWith("В манифесте")
-        apkStatus.setTextColor(
-            when {
-                checking -> Pal.BLUE
-                isErr -> Pal.AMBER
-                else -> Pal.MUTED
+        apkStatus.setTextColor(if (isErr) Pal.AMBER else Pal.MUTED)
+        if (prefs.apkManifestUrl.isNotBlank()) {
+            styleAction(apkPrimary, "Проверить и обновить", primary = true, danger = false)
+            apkPrimary.setOnClickListener {
+                AppController.checkAndInstallApkUpdate { activity.installApkUpdate() }
             }
-        )
+        }
     }
 }

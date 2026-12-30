@@ -8,6 +8,7 @@ import android.util.Base64
 import android.util.Log
 import com.zapret.tv.BuildConfig
 import com.zapret.tv.core.AppController
+import com.zapret.tv.core.isSuccessfulHttpProbe
 import com.zapret.tv.core.ProxySession
 import com.zapret.tv.data.Strategy
 import java.net.HttpURLConnection
@@ -86,9 +87,29 @@ class LabReceiver : BroadcastReceiver() {
                         conn.setRequestProperty("Accept", "*/*")
                         conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 9; TV) AppleWebKit/537.36")
                         val code = conn.responseCode
+                        val declared = conn.contentLengthLong
+                        var actual = 0L
+                        val limit = when {
+                            code !in 200..299 -> 0L
+                            code == 204 || code == 205 -> 0L
+                            declared > 0L -> minOf(declared, 256 * 1024L)
+                            declared < 0L -> 64 * 1024L
+                            else -> 0L
+                        }
+                        if (limit > 0L) {
+                            conn.inputStream.use { stream ->
+                                val buffer = ByteArray(8192)
+                                while (actual < limit) {
+                                    val read = stream.read(buffer, 0, minOf(buffer.size.toLong(), limit - actual).toInt())
+                                    if (read < 0) break
+                                    actual += read
+                                }
+                            }
+                        }
+                        val ok = isSuccessfulHttpProbe(code, declared, actual)
                         val ms = (SystemClock.elapsedRealtime() - t0).toInt()
-                        okCount++
-                        Log.d(TAG, "  OK   ${url.host} http=$code ${ms}ms")
+                        if (ok) okCount++
+                        Log.d(TAG, "  ${if (ok) "OK" else "FAIL"} ${url.host} http=$code body=$actual declared=$declared ${ms}ms")
                     } catch (e: Throwable) {
                         val ms = (SystemClock.elapsedRealtime() - t0).toInt()
                         val msg = (e.message ?: e.javaClass.simpleName).lineSequence().firstOrNull()?.take(90)

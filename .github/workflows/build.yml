@@ -1,17 +1,28 @@
-name: Build APK
+name: Build and verify Zapret TV
 
 on:
   push:
-    branches: [ master, main ]
-    tags: [ 'v*' ]
+    branches:
+      - master
+      - main
+      - "work/**"
+      - "fix/**"
+    tags:
+      - "v*"
   pull_request:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
+
+# Keep one active verification run per branch; newer commits supersede older ones.
+concurrency:
+  group: zapret-tv-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  build:
+  verify:
+    name: Tests, lint and installable debug APK
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -20,7 +31,7 @@ jobs:
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '21'
+          java-version: "21"
           cache: gradle
 
       - name: Set up Android SDK
@@ -35,42 +46,164 @@ jobs:
       - name: Make gradlew executable
         run: chmod +x gradlew
 
-      - name: Unit tests (Robolectric)
+      - name: Prepare persistent Developer signing key
+        run: |
+          set -euo pipefail
+          base64 --decode signing/developer-debug.keystore.base64 > signing/developer-debug.keystore
+          test -s signing/developer-debug.keystore
+
+      - name: Unit tests (Robolectric and JVM)
         run: ./gradlew :app:testDebugUnitTest --console=plain
 
       - name: Lint
         run: ./gradlew :app:lintRelease --console=plain
+
+      - name: Build installable debug APK
+        run: ./gradlew :app:assembleDebug -PdeveloperBuildNumber=${{ github.run_number }} --console=plain
+
+      - name: Upload debug APK for TV testing
+        uses: actions/upload-artifact@v4
+        with:
+          name: zapret-tv-debug-${{ github.sha }}
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 7
+
+  publish-developer:
+    name: Publish Developer update channel
+    if: >-
+      needs.verify.result == 'success' &&
+      github.ref == 'refs/heads/fix/master-reliability' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download verified Developer APK
+        uses: actions/download-artifact@v4
+        with:
+          name: zapret-tv-debug-${{ github.sha }}
+          path: dist
+
+      - name: Prepare Developer release metadata
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          code=$((100000 + GITHUB_RUN_NUMBER))
+          name="1.1.0-dev.${GITHUB_RUN_NUMBER}"
+          mv dist/app-debug.apk dist/zapret-tv-developer.apk
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          sha256sum dist/zapret-tv-developer.apk
+
+      - name: Publish prerelease for in-app Developer updates
+        uses: softprops/action-gh-release@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tag_name: dev-${{ steps.version.outputs.code }}
+          name: Zapret TV Developer ${{ steps.version.outputs.name }}
+          target_commitish: ${{ github.sha }}
+          prerelease: true
+          make_latest: false
+          generate_release_notes: true
+          files: dist/zapret-tv-developer.apk
+
+  publish:
+    name: Build signed release and attach to GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: >-
+            platforms;android-35
+            build-tools;35.0.0
+            ndk;27.2.12479018
+            cmake;3.22.1
+
+      - name: Prepare release signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          for name in KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            case "$name" in
+              KEYSTORE_BASE64) value="$KEYSTORE_BASE64" ;;
+              KEYSTORE_PASSWORD) value="$KEYSTORE_PASSWORD" ;;
+              KEY_ALIAS) value="$KEY_ALIAS" ;;
+              KEY_PASSWORD) value="$KEY_PASSWORD" ;;
+            esac
+            if [[ -z "$value" ]]; then
+              echo "::error::Missing Actions secret: $name. Configure the existing release keystore secrets; CI will not generate a replacement signing key."
+              exit 1
+            fi
+          done
+          mkdir -p signing
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > signing/zapret-release.jks
+          test -s signing/zapret-release.jks
+          cat > signing/keystore.properties <<EOF
+          storeFile=signing/zapret-release.jks
+          storePassword=$KEYSTORE_PASSWORD
+          keyAlias=$KEY_ALIAS
+          keyPassword=$KEY_PASSWORD
+          EOF
+          chmod 600 signing/zapret-release.jks signing/keystore.properties
 
       - name: Build signed release APK
         run: ./gradlew :app:assembleRelease --console=plain
 
       - name: Read version
         id: ver
+        shell: bash
         run: |
-          code=$(grep -oP 'versionCode\s+\K\d+' app/build.gradle)
-          name=$(grep -oP 'versionName\s+"\K[^"]+' app/build.gradle)
+          code=$(awk '$1 == "versionCode" { print $2; exit }' app/build.gradle)
+          name=$(awk -F'"' '$1 ~ /versionName/ { print $2; exit }' app/build.gradle)
+          test -n "$code" && test -n "$name"
           echo "code=$code" >> "$GITHUB_OUTPUT"
           echo "name=$name" >> "$GITHUB_OUTPUT"
 
-      - name: Prepare dist
+      - name: Prepare release files
+        env:
+          VERSION_NAME: ${{ steps.ver.outputs.name }}
         run: |
+          set -euo pipefail
           mkdir -p dist
-          apk="dist/zapret-tv-${{ steps.ver.outputs.name }}.apk"
+          apk="dist/zapret-tv-$VERSION_NAME.apk"
           cp app/build/outputs/apk/release/app-release.apk "$apk"
           python3 tools/make_manifest.py --apk "$apk" \
-            --url "https://github.com/${{ github.repository }}/releases/download/v${{ steps.ver.outputs.name }}/zapret-tv-${{ steps.ver.outputs.name }}.apk" \
+            --url "https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/zapret-tv-$VERSION_NAME.apk" \
             --out dist/update.json
 
-      - name: Upload APK artifact
+      - name: Upload signed release artifact
         uses: actions/upload-artifact@v4
         with:
-          name: zapret-tv-${{ steps.ver.outputs.name }}
+          name: zapret-tv-release-${{ steps.ver.outputs.name }}
           path: |
             dist/*.apk
             dist/update.json
+          if-no-files-found: error
+          retention-days: 30
 
       - name: Attach APK to GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           files: |

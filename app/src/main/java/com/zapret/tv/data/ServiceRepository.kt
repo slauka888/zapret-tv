@@ -165,8 +165,11 @@ class ServiceRepository(private val context: Context, private val prefs: Prefs) 
                 domains = (youtubeDomains + googleList.filter { it.contains("youtube") || it.contains("yt") || it.contains("ggpht") }).distinct(),
                 siteAssets = listOf("youtube", "googlevideo"),
                 curatedSites = listOf(
+                    // YouTube's stable 204 endpoint tests the actual HTTPS path without
+                    // treating a 404/405 from an API root or a CDN edge hostname as DPI success.
+                    "https://www.youtube.com/generate_204",
                     "youtube.com", "youtu.be", "i.ytimg.com", "yt3.ggpht.com",
-                    "youtubei.googleapis.com", "www.youtube.com"
+                    "youtubei.googleapis.com"
                 ),
                 priority = 100
             ),
@@ -280,13 +283,26 @@ class ServiceRepository(private val context: Context, private val prefs: Prefs) 
 
     private fun candidatesFor(service: ServiceDef): List<String> {
         val out = LinkedHashSet<String>()
-        for (s in service.curatedSites) {
-            val clean = s.trim()
-            if (clean.isNotEmpty()) out.add(clean)
+        if (service.id == "youtube") {
+            // Keep the meaningful YouTube 204 check first, then sample real video-CDN
+            // edge hosts early enough to survive the 12-probe autotest budget.
+            service.curatedSites.firstOrNull()?.trim()
+                ?.takeIf { it.isNotEmpty() }
+                ?.let(out::add)
+            loadSiteAsset("googlevideo").take(2).forEach(out::add)
+            for (s in service.curatedSites.drop(1)) {
+                val clean = s.trim()
+                if (clean.isNotEmpty()) out.add(clean)
+            }
+        } else {
+            for (s in service.curatedSites) {
+                val clean = s.trim()
+                if (clean.isNotEmpty()) out.add(clean)
+            }
         }
         for (asset in service.siteAssets) {
             if (service.id == "youtube" && asset == "googlevideo") {
-                // Curated targets are more reliable than random edge hosts.
+                // The two representative CDN probes were already placed near the front.
                 continue
             }
             for (s in loadSiteAsset(asset)) out.add(s)
@@ -299,43 +315,83 @@ class ServiceRepository(private val context: Context, private val prefs: Prefs) 
 
     fun targetCount(service: ServiceDef): Int = candidatesFor(service).size
 
-    /** Targets for the strategy test: enabled services, highest priority first. */
+    /** Targets for the strategy test, retaining the service that each target belongs to. */
     @Synchronized
-    fun testTargets(): List<String> {
-        val services = all()
-        val enabled = services.filter { isEnabled(it.id) }.sortedByDescending { it.priority }
-        val chosen = services.filter { it.id == "youtube" }
-        val pools = (enabled.ifEmpty { chosen }).map { cand -> LinkedHashSet(candidatesFor(cand)) }
-        val result = LinkedHashSet<String>()
+    fun testTargetGroups(): List<ServiceTestTargets> {
         val maxTotal = 12
-        if (pools.isEmpty()) return listOf("youtube.com", "youtu.be", "i.ytimg.com")
-        // Primary (highest priority) service gets up to 6 probes, others 3 each.
-        for ((index, pool) in pools.withIndex()) {
-            val take = if (index == 0) 6 else 3
-            val it = pool.iterator()
-            var n = 0
-            while (n < take && it.hasNext() && result.size < maxTotal) {
-                result.add(it.next())
-                it.remove()
-                n++
+        val catalog = all()
+        val enabled = catalog.filter { isEnabled(it.id) }.sortedByDescending { it.priority }
+        val selected = enabled.take(maxTotal).ifEmpty {
+            catalog.filter { it.id == "youtube" }.take(1)
+        }
+        if (selected.isEmpty()) return listOf(
+            ServiceTestTargets("youtube", "YouTube", 100, listOf("youtube.com", "youtu.be", "i.ytimg.com"))
+        )
+
+        val seen = HashSet<String>()
+        val pools = selected.associateWith { service ->
+            candidatesFor(service).filter { seen.add(it) }.toMutableList()
+        }
+        val allocations = selected.associateWith { ArrayList<String>() }
+        var total = 0
+
+        // Reserve at least one probe for each enabled service before spending the budget
+        // on the highest-priority services. This prevents Google/Cloudflare/social from
+        // disappearing from the report merely because YouTube has a larger target list.
+        for (service in selected) {
+            val pool = pools[service] ?: continue
+            if (pool.isNotEmpty()) {
+                allocations[service]?.add(pool.removeAt(0))
+                total++
             }
         }
-        // Fill remaining slots round-robin.
+
+        // Preserve a stronger YouTube signal, then spend the remaining budget on Discord
+        // and Telegram. Other services retain one probe unless the priority pools run dry.
+        for ((index, service) in selected.withIndex()) {
+            if (total >= maxTotal) break
+            val targetCount = when (index) {
+                0 -> 6
+                1, 2 -> 3
+                else -> 1
+            }
+            val pool = pools[service] ?: continue
+            val assigned = allocations[service] ?: continue
+            while (total < maxTotal && assigned.size < targetCount && pool.isNotEmpty()) {
+                assigned.add(pool.removeAt(0))
+                total++
+            }
+        }
+
+        // Use any remaining slots if a preferred service had too few candidate domains.
         var added = true
-        while (added && result.size < maxTotal) {
+        while (added && total < maxTotal) {
             added = false
-            for (pool in pools) {
-                if (result.size >= maxTotal) break
-                val it = pool.iterator()
-                if (it.hasNext()) {
-                    result.add(it.next())
-                    it.remove()
+            for (service in selected) {
+                if (total >= maxTotal) break
+                val pool = pools[service] ?: continue
+                if (pool.isNotEmpty()) {
+                    allocations[service]?.add(pool.removeAt(0))
+                    total++
                     added = true
                 }
             }
         }
-        return result.toList()
+
+        return selected.mapNotNull { service ->
+            val targets = allocations[service].orEmpty()
+            if (targets.isEmpty()) null else ServiceTestTargets(
+                serviceId = service.id,
+                serviceName = service.name,
+                priority = service.priority,
+                targets = targets
+            )
+        }
     }
+
+    /** Flat compatibility view for screens and older callers. */
+    @Synchronized
+    fun testTargets(): List<String> = testTargetGroups().flatMap { it.targets }
 
     @Synchronized
     fun tagFor(host: String, ip: String): String {

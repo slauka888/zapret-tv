@@ -9,6 +9,12 @@ if (keystorePropsFile.exists()) {
     keystorePropsFile.withInputStream { keystoreProps.load(it) }
 }
 
+// Dedicated, non-production key for the side-by-side Developer application.
+// It is intentionally separate from the Stable release signing key.
+def developerKeystoreFile = rootProject.file("signing/developer-debug.keystore")
+def developerBuildNumber = (project.findProperty("developerBuildNumber") ?: "1").toString().toInteger()
+def buildCommit = (System.getenv("GITHUB_SHA") ?: "local").take(12)
+
 android {
     namespace "com.zapret.tv"
     compileSdk 35
@@ -17,6 +23,8 @@ android {
 
     defaultConfig {
         applicationId "com.zapret.tv"
+        buildConfigField "String", "BUILD_COMMIT", "\"${buildCommit}\""
+        buildConfigField "int", "DEVELOPER_BUILD_NUMBER", "0"
         minSdk 24
         targetSdk 34
         versionCode 2
@@ -47,6 +55,12 @@ android {
                 keyPassword keystoreProps.getProperty("keyPassword")
             }
         }
+        developer {
+            storeFile developerKeystoreFile
+            storePassword "zapret-tv-dev-only-2026"
+            keyAlias "zapret-tv-developer"
+            keyPassword "zapret-tv-dev-only-2026"
+        }
     }
 
     buildTypes {
@@ -57,8 +71,20 @@ android {
             proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"
         }
         debug {
+            buildConfigField "int", "DEVELOPER_BUILD_NUMBER", "${developerBuildNumber}"
             applicationIdSuffix ".debug"
-            versionNameSuffix "-debug"
+            versionNameSuffix "-dev.${developerBuildNumber}"
+            signingConfig signingConfigs.developer
+        }
+    }
+
+    // Keep Developer versionCode monotonically increasing so Android accepts
+    // an in-app update of com.zapret.tv.debug over the previously installed APK.
+    applicationVariants.all { variant ->
+        if (variant.buildType.name == "debug") {
+            variant.outputs.each { output ->
+                output.versionCodeOverride = 100000 + developerBuildNumber
+            }
         }
     }
 

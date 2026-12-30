@@ -19,6 +19,7 @@ class DoHClient(
     private val dnsMediaType = "application/dns-message".toMediaType()
 
     private val client = OkHttpClient.Builder()
+        .callTimeout(7, TimeUnit.SECONDS)
         .connectTimeout(5, TimeUnit.SECONDS)
         .readTimeout(5, TimeUnit.SECONDS)
         .apply {

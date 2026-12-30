@@ -2,6 +2,7 @@ package com.zapret.tv
 
 import android.app.Activity
 import android.app.Dialog
+import android.content.ComponentName
 import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
@@ -9,10 +10,14 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.TextView
 import com.zapret.tv.core.AppController
+import com.zapret.tv.core.isSuccessfulHttpProbe
+import com.zapret.tv.core.isYoutubeCdnDiagnosticTarget
 import com.zapret.tv.core.TrafficStore
 import com.zapret.tv.data.ServiceRepository
 import com.zapret.tv.data.StrategyRepository
+import com.zapret.tv.data.ServiceProbeSummary
 import com.zapret.tv.data.StrategyResult
+import com.zapret.tv.data.Prefs
 import com.zapret.tv.data.UpdateManager
 import com.zapret.tv.services.ZapretVpnService
 import com.zapret.tv.ui.ChoiceItem
@@ -89,6 +94,101 @@ class AppSmokeTest {
     }
 
     @Test
+    fun vpnServiceUsesTheControllerProcess() {
+        val app = RuntimeEnvironment.getApplication()
+        val info = app.packageManager.getServiceInfo(
+            ComponentName(app, ZapretVpnService::class.java),
+            0
+        )
+        assertEquals("VPN controller state must be shared with MainActivity", app.packageName, info.processName)
+    }
+
+    @Test
+    fun httpProbeAcceptanceRejectsHttpErrorsAndEmptyBodySuccesses() {
+        assertTrue(isSuccessfulHttpProbe(200, 128L, 128L))
+        assertTrue(isSuccessfulHttpProbe(204, 0L, 0L))
+        assertTrue(isSuccessfulHttpProbe(205, 0L, 0L))
+        assertTrue(isSuccessfulHttpProbe(200, -1L, 1L))
+        assertTrue(isSuccessfulHttpProbe(200, 300_000L, 256 * 1024L))
+
+        assertFalse(isSuccessfulHttpProbe(200, 128L, 127L))
+        assertFalse(isSuccessfulHttpProbe(200, 0L, 0L))
+        assertFalse(isSuccessfulHttpProbe(200, -1L, 0L))
+        assertFalse(isSuccessfulHttpProbe(301, 128L, 128L))
+        assertFalse(isSuccessfulHttpProbe(403, 128L, 128L))
+        assertFalse(isSuccessfulHttpProbe(404, 128L, 128L))
+        assertFalse(isSuccessfulHttpProbe(500, 128L, 128L))
+    }
+
+    @Test
+    fun groupedStrategyTargetsRetainServiceAttribution() {
+        val groups = AppController.services.testTargetGroups()
+        val flat = AppController.services.testTargets()
+        assertTrue("YouTube remains highest priority", groups.first().serviceId == "youtube")
+        assertTrue(groups.all { it.targets.isNotEmpty() })
+        assertEquals(groups.flatMap { it.targets }, flat)
+        assertEquals(12, flat.size)
+        assertEquals(flat.size, flat.distinct().size)
+        assertEquals(groups.size, groups.map { it.serviceId }.distinct().size)
+        val youtubeTargets = groups.first { it.serviceId == "youtube" }.targets
+        assertTrue(
+            "YouTube needs a stable HTTPS 204 probe, not only hostname-root requests",
+            youtubeTargets.contains("https://www.youtube.com/generate_204")
+        )
+        assertEquals(
+            "Two actual googlevideo edge hosts should be sampled for transport diagnostics",
+            2,
+            youtubeTargets.count { isYoutubeCdnDiagnosticTarget(it) }
+        )
+        assertTrue("Google keeps at least one test target when enabled", groups.any { it.serviceId == "google" })
+    }
+
+
+    @Test
+    fun youtubeOnlyAutotestUsesOnlyYoutubeAndIncludesVideoCdnDiagnostics() {
+        val services = AppController.services
+        val previous = services.all().associate { it.id to services.isEnabled(it.id) }
+        try {
+            previous.keys.forEach { id -> services.setEnabled(id, id == "youtube") }
+
+            val groups = services.testTargetGroups()
+            assertEquals(listOf("youtube"), groups.map { it.serviceId })
+            val targets = groups.single().targets
+            assertEquals(12, targets.size)
+            assertTrue(targets.contains("https://www.youtube.com/generate_204"))
+            assertEquals(2, targets.count { isYoutubeCdnDiagnosticTarget(it) })
+        } finally {
+            previous.forEach { (id, enabled) -> services.setEnabled(id, enabled) }
+        }
+    }
+
+    @Test
+    fun strategyResultsPersistPerServiceBreakdown() {
+        val result = StrategyResult(
+            strategyId = "test",
+            passed = 4,
+            total = 6,
+            avgMs = 800,
+            score = 699200L,
+            updatedAt = 123456L,
+            serviceResults = mapOf(
+                "youtube" to ServiceProbeSummary("YouTube", 3, 4, 700, 749300L),
+                "discord" to ServiceProbeSummary("Discord", 1, 2, 900, 499100L)
+            ),
+            diagnosticProbeCount = 4,
+            diagnosticHttpResponses = 3,
+            diagnosticHttpStatusCounts = mapOf(200 to 2, 404 to 1)
+        )
+        val restored = StrategyResult.fromJson(result.toJson())
+        assertEquals(result.serviceResults, restored.serviceResults)
+        assertEquals(result.diagnosticProbeCount, restored.diagnosticProbeCount)
+        assertEquals(result.diagnosticHttpResponses, restored.diagnosticHttpResponses)
+        assertEquals(result.diagnosticHttpStatusCounts, restored.diagnosticHttpStatusCounts)
+        assertEquals(result.passed, restored.passed)
+        assertEquals(result.total, restored.total)
+    }
+
+    @Test
     fun dashboardRendersAndNavigatesAllScreens() {
         val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
         idle()
@@ -101,6 +201,8 @@ class AppSmokeTest {
         assertTrue("ZAPRET title expected: $dashTexts", dashTexts.contains("ZAPRET"))
         assertTrue(dashTexts.any { it == "ВЫКЛЮЧЕН" })
         assertTrue(dashTexts.any { it.contains("YouTube") })
+        assertTrue("Strategies is the single entry point for manual selection and autotest", dashTexts.contains("Стратегии"))
+        assertFalse("A separate duplicate Autotest tile must not be shown", dashTexts.contains("Автотест"))
 
         val screens = listOf(
             ScreenId.SERVICES to "YouTube",
@@ -188,6 +290,8 @@ class AppSmokeTest {
         val root = container.getChildAt(0)
         val texts = allTexts(root)
         assertTrue(texts.any { it.contains("VPN выключен") })
+        assertTrue("Traffic screen links to the one strategy/autotest screen", texts.contains("Стратегии"))
+        assertFalse("Traffic screen must not provide a second direct autotest action", texts.contains("Автотест"))
 
         AppController.traffic.reset()
         AppController.onTelemetryEvent(JSONObject("{\"t\":\"n\",\"id\":7,\"ip\":\"142.250.1.1\",\"port\":443,\"proto\":\"tcp\",\"ts\":${System.currentTimeMillis()}}"))
@@ -221,7 +325,7 @@ class AppSmokeTest {
         assertTrue(dialog.isShowing)
         val dialogTexts = allTexts(dialog.window!!.decorView)
         assertTrue(dialogTexts.any { it.contains("БЛОКИРОВКА DPI") })
-        assertTrue(dialogTexts.any { it.contains("Автотест стратегий") || it.contains("Понятно") })
+        assertTrue(dialogTexts.any { it.contains("Открыть стратегии") || it.contains("Понятно") })
         dismissActiveDialog()
         idle()
         assertFalse(isDialogActive())
@@ -312,6 +416,8 @@ class AppSmokeTest {
 
     @Test
     fun updateScreenShowsVersionAndSettingsReflectToggles() {
+        RuntimeEnvironment.getApplication().getSharedPreferences("zapret_tv", 0).edit()
+            .remove("apk_manifest_url").commit()
         val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
         idle()
         val activity = controller.get()
@@ -321,7 +427,12 @@ class AppSmokeTest {
         idle()
         var texts = allTexts(container.getChildAt(0))
         assertTrue(texts.any { it.contains(BuildConfig.VERSION_NAME) })
-        assertTrue(texts.any { it == "не задан" })
+        val expectedChannelLabel = if (BuildConfig.DEBUG) {
+            "GitHub Developer • по умолчанию"
+        } else {
+            "GitHub Releases • по умолчанию"
+        }
+        assertTrue(texts.any { it == expectedChannelLabel })
 
         activity.navigate(ScreenId.SETTINGS)
         idle()
@@ -422,7 +533,7 @@ class AppSmokeTest {
         // Default service targets
         val targets = AppController.services.testTargets()
         assertTrue(targets.size in 3..12)
-        assertEquals("youtube.com", targets.first())
+        assertEquals("https://www.youtube.com/generate_204", targets.first())
         assertTrue(targets.contains("youtu.be"))
 
         // Strategies bundled
@@ -475,9 +586,8 @@ class AppSmokeTest {
         assertEquals(listOf("example.org", "10.0.0.1"), created.domains)
         assertEquals("Мой сервис", AppController.services.tagFor("sub.example.org", ""))
         assertEquals("Мой сервис", AppController.services.tagFor("", "10.0.0.1"))
-        // With the default services all 12 target slots are filled by higher-priority
-        // services; a custom service (priority 65) joins targets once a slot is free.
-        assertFalse(AppController.services.testTargets().contains("example.org"))
+        // Every enabled service reserves a probe, including the newly added custom service.
+        assertTrue(AppController.services.testTargets().contains("example.org"))
         AppController.services.setEnabled("discord", false)
         AppController.services.setEnabled("telegram", false)
         val customTargets = AppController.services.testTargets()
@@ -613,23 +723,50 @@ class AppSmokeTest {
         val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
         idle()
         val activity = controller.get()
+        // A first install with no saved override should use the built-in channel.
+        activity.getSharedPreferences("zapret_tv", 0).edit()
+            .remove("apk_manifest_url").commit()
+        val expectedDefaultManifest = if (BuildConfig.DEBUG) {
+            Prefs.DEFAULT_DEVELOPER_APK_MANIFEST_URL
+        } else {
+            Prefs.DEFAULT_APK_MANIFEST_URL
+        }
+        assertEquals(expectedDefaultManifest, AppController.prefs.apkManifestUrl)
+        assertTrue(AppController.prefs.usesDefaultApkManifestUrl)
+        if (BuildConfig.DEBUG) {
+            // A legacy Developer install may have saved the Stable default URL.
+            activity.getSharedPreferences("zapret_tv", 0).edit()
+                .putString("apk_manifest_url", Prefs.DEFAULT_APK_MANIFEST_URL).commit()
+            assertEquals(Prefs.DEFAULT_DEVELOPER_APK_MANIFEST_URL, AppController.prefs.apkManifestUrl)
+            assertTrue(AppController.prefs.usesDefaultApkManifestUrl)
+            activity.getSharedPreferences("zapret_tv", 0).edit().remove("apk_manifest_url").commit()
+        }
         val container = contentContainer(activity)
         activity.navigate(ScreenId.UPDATES)
         idle()
         val root = container.getChildAt(0)
 
-        // Validation rejects non-http URLs.
-        clickText(root, "URL манифеста APK")
+        // Stable and Developer builds must show their own built-in update channel.
+        val expectedChannelLabel = if (BuildConfig.DEBUG) {
+            "GitHub Developer • по умолчанию"
+        } else {
+            "GitHub Releases • по умолчанию"
+        }
+        assertTrue(allTexts(root).any { it.contains(expectedChannelLabel) })
+        assertTrue(allTexts(root).contains("Проверить и обновить"))
+
+        // Validation rejects non-http URLs without losing the default channel.
+        clickText(root, "Источник обновлений APK")
         idle(400)
         var dialog = ShadowDialog.getLatestDialog()
         var decor = dialog.window!!.decorView
         var edit = allViews(decor).filterIsInstance<EditText>().first()
-        edit.setText("ftp://bad")
+        edit.setText("http://bad")
         clickText(decor, "Сохранить")
         idle(250)
         assertTrue(isDialogActive())
-        assertEquals("", AppController.prefs.apkManifestUrl)
-        assertTrue(allTexts(decor).any { it.contains("http://") })
+        assertEquals(expectedDefaultManifest, AppController.prefs.apkManifestUrl)
+        assertTrue(allTexts(decor).any { it.contains("HTTPS") })
 
         edit.setText("https://example.com/update.json")
         clickText(decor, "Сохранить")
@@ -639,7 +776,7 @@ class AppSmokeTest {
         assertTrue(allTexts(root).contains("example.com/update.json"))
 
         // Clear the manifest URL.
-        clickText(root, "URL манифеста APK")
+        clickText(root, "Источник обновлений APK")
         idle(400)
         dialog = ShadowDialog.getLatestDialog()
         decor = dialog.window!!.decorView
@@ -649,7 +786,8 @@ class AppSmokeTest {
         clickText(decor, "Сохранить")
         idle(400)
         assertEquals("", AppController.prefs.apkManifestUrl)
-        assertTrue(allTexts(root).contains("не задан"))
+        assertFalse(AppController.prefs.usesDefaultApkManifestUrl)
+        assertTrue(allTexts(root).contains("выключено"))
 
         // Auto-update row toggles prefs.
         assertEquals(false, AppController.prefs.autoUpdate)

@@ -21,6 +21,7 @@ import java.net.InetAddress
 import java.net.NetworkInterface
 import java.net.SocketException
 import java.util.Enumeration
+import java.util.concurrent.atomic.AtomicBoolean
 
 class SettingsScreen(activity: MainActivity) : BaseScreen(activity) {
     override val id = ScreenId.SETTINGS
@@ -55,6 +56,7 @@ class SettingsScreen(activity: MainActivity) : BaseScreen(activity) {
     private lateinit var sitesUrlRow: LinearLayout
     private lateinit var apkUrlRow: LinearLayout
     private lateinit var batteryRow: LinearLayout
+    private lateinit var diagnosticsRow: LinearLayout
     private lateinit var resetRow: LinearLayout
     private lateinit var proxyOnlyRow: LinearLayout
 
@@ -63,7 +65,8 @@ class SettingsScreen(activity: MainActivity) : BaseScreen(activity) {
 
     override fun build(): View {
         val root = baseRoot()
-        root.addView(headerRow("Настройки", "Сеть, обслуживание, источники обновлений • v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"))
+        val headerVersionCode = if (BuildConfig.DEBUG) 100000 + BuildConfig.DEVELOPER_BUILD_NUMBER else BuildConfig.VERSION_CODE
+        root.addView(headerRow("Настройки", "Сеть, обслуживание, источники обновлений • v${BuildConfig.VERSION_NAME} ($headerVersionCode)"))
         val (scroll, content) = scrollColumn()
         root.addView(scroll)
 
@@ -147,6 +150,15 @@ class SettingsScreen(activity: MainActivity) : BaseScreen(activity) {
         ) { confirmResetTests() }
         content.addView(resetRow)
 
+        // ------------------------------------------------------------ diagnostics
+        content.addView(sectionTitle("ДИАГНОСТИКА", top = 14, bottom = 8))
+        diagnosticsRow = rowCard(
+            "Экспорт диагностического архива", "ZIP",
+            "Создать архив для разбора проблем. Сетевые адреса, домены, DNS-запросы, URL и содержимое пакетов не записываются. Архив никуда не отправляется автоматически.",
+            11.5f
+        ) { activity.shareDiagnostics() }
+        content.addView(diagnosticsRow)
+
         // ------------------------------------------------------------ energy
         content.addView(sectionTitle("ЭНЕРГИЯ", top = 14, bottom = 8))
         batteryRow = rowCard(
@@ -183,8 +195,8 @@ class SettingsScreen(activity: MainActivity) : BaseScreen(activity) {
         Log.d("ZapretTV", "SettingsScreen: built SMARTTUBЕ section")
         smartTubeRow = rowCard(
             "SmartTube — YouTube через SOCKS5",
-            lanIpPort(),
-            "Укажите в SmartTube SOCKS5-прокси: " + lanIpPort() + ". Затем нажмите, чтобы запустить SmartTube.",
+            smartTubeProxyAddress(),
+            "Укажите в SmartTube SOCKS5-прокси: " + smartTubeProxyAddress() + ". Затем нажмите, чтобы запустить SmartTube.",
             11.5f
         ) { launchSmartTube() }
         content.addView(smartTubeRow)
@@ -210,7 +222,7 @@ class SettingsScreen(activity: MainActivity) : BaseScreen(activity) {
 
         strategiesUrlRow = rowCard(
             "Список стратегий (URL)", "",
-            "По умолчанию:\n${UpdateManager.DEFAULT_STRATEGIES_URL}\nПодходит сырой список ByeDPIAndroid или JSON {\"sni\":\"…\",\"strategies\":[{id,name,args,note}]}. Пусто — по умолчанию.",
+            "По умолчанию:\n${UpdateManager.DEFAULT_STRATEGIES_URL}\nПодходит сырой список ByeByeDPI или JSON {\"sni\":\"…\",\"strategies\":[{id,name,args,note}]}. Пусто — по умолчанию.",
             11f
         ) { editUrl("URL списка стратегий", strategiesUrlRow, UpdateManager.DEFAULT_STRATEGIES_URL, isApkManifest = false) }
         strategiesUrlValue = valueViewOf(strategiesUrlRow)
@@ -226,11 +238,21 @@ class SettingsScreen(activity: MainActivity) : BaseScreen(activity) {
 
         apkUrlRow = rowCard(
             "Манифест обновления APK (URL)", "",
-            "JSON: {\"versionCode\":2,\"versionName\":\"1.1.0\",\"apkUrl\":\"https://…/zapret-tv.apk\",\"notes\":\"…\"} или ссылка GitHub API …/releases/latest. Пусто — самообновление APK выключено.",
+            "Developer проверяет только prerelease-сборки dev-*, Stable — обычный релиз. Старый сохранённый адрес Stable в Developer автоматически переключается на Developer-канал. Можно задать собственный HTTPS JSON/API URL; пустое поле отключает самообновление.",
             11f
         ) { editUrl("URL манифеста APK", apkUrlRow, "", isApkManifest = true) }
         apkUrlValue = valueViewOf(apkUrlRow)
         content.addView(apkUrlRow)
+        content.addView(rowCard(
+            "Вернуть источник APK по умолчанию",
+            if (BuildConfig.DEBUG) "Developer" else "Stable",
+            "Сбросить сохранённый URL и восстановить правильный канал для этой версии приложения.",
+            11f
+        ) {
+            AppController.prefs.resetApkManifestUrlToDefault()
+            AppController.toast(if (BuildConfig.DEBUG) "Источник Developer восстановлен" else "Источник Stable восстановлен")
+            refresh()
+        })
 
         // ------------------------------------------------------------ about
         content.addView(sectionTitle("О ПРИЛОЖЕНИИ", top = 14, bottom = 8))
@@ -239,19 +261,30 @@ class SettingsScreen(activity: MainActivity) : BaseScreen(activity) {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { bottomMargin = activity.dp(10) }
         }
+        val shownVersionCode = if (BuildConfig.DEBUG) 100000 + BuildConfig.DEVELOPER_BUILD_NUMBER else BuildConfig.VERSION_CODE
+        val buildChannel = if (BuildConfig.DEBUG) {
+            "Канал: DEVELOPER • CI #${BuildConfig.DEVELOPER_BUILD_NUMBER}"
+        } else {
+            "Канал: STABLE"
+        }
         about.addView(text(
             activity,
-            "Zapret TV ${BuildConfig.VERSION_NAME} (код ${BuildConfig.VERSION_CODE})",
+            "Zapret TV ${BuildConfig.VERSION_NAME} (код $shownVersionCode)",
             14f, Pal.TEXT, bold = true
         ))
         about.addView(text(
             activity,
-            "Пакет: com.zapret.tv • без root • VpnService + локальный SOCKS5\n" +
+            "$buildChannel • commit ${BuildConfig.BUILD_COMMIT}",
+            11f, Pal.ACCENT
+        ).apply { setMargins(0, activity.dp(4), 0, 0) })
+        about.addView(text(
+            activity,
+            "Пакет: ${BuildConfig.APPLICATION_ID} • без root • VpnService + локальный SOCKS5\n" +
                     "Движок обхода: ByeDPI (лицензия MIT) + hev-socks5-tunnel (GPL-3.0)\n" +
                     "ABI: arm64-v8a, armeabi-v7a, x86_64 • minSdk 24, targetSdk 34\n" +
                     "Списки доменов: Flowseal/zapret-discord-youtube\n" +
-                    "Набор стратегий и цели тестов: ByeDPIAndroid (GPL-3.0)\n" +
-                    "Архитектура VPN-туннеля вдохновлена ByeDPIAndroid",
+                    "Набор стратегий и цели тестов: ByeByeDPI (GPL-3.0)\n" +
+                    "Архитектура VPN-туннеля вдохновлена ByeByeDPI",
             11.5f, Pal.MUTED
         ).apply {
             setMargins(0, activity.dp(7), 0, 0)
@@ -441,76 +474,67 @@ class SettingsScreen(activity: MainActivity) : BaseScreen(activity) {
     }
 
     private var smartTubeProgress: ProgressDialog? = null
+    private var smartTubeDownloadCancel: AtomicBoolean? = null
 
     private fun downloadSmartTubeApk() {
         val p = AppController.prefs
+        if (smartTubeProgress != null) return
         if (p.proxyMode && AppController.proxyState != AppController.ProxyState.RUNNING) {
             AppController.toast("Прокси не запущен. Включите обход на главном экране, затем попробуйте снова.")
             return
         }
+        val cancelled = AtomicBoolean(false)
+        smartTubeDownloadCancel = cancelled
         smartTubeProgress = ProgressDialog(activity).apply {
             setTitle("Скачивание SmartTube")
-            setMessage("Получаю ссылку на GitHub…")
+            setMessage("Получаю проверенную ссылку на GitHub…")
             setProgressStyle(ProgressDialog.STYLE_HORIZONTAL)
             setMax(100)
             setProgress(0)
-            setCancelable(true)
+            setCancelable(false)
             setCanceledOnTouchOutside(false)
-            setButton(ProgressDialog.BUTTON_NEGATIVE, "Отмена") { _, _ ->
-                cancelSmartTubeDownload()
-            }
+            setButton(ProgressDialog.BUTTON_NEGATIVE, "Отмена") { _, _ -> cancelSmartTubeDownload() }
             show()
         }
-        var cancelled = false
         val thread = Thread({
             try {
-                Log.d("ZapretTV", "SmartTube download started. proxyMode=${p.proxyMode}, proxyState=${AppController.proxyState}")
-                activity.runOnUiThread {
-                    smartTubeProgress?.setMessage("Получаю ссылку на GitHub…")
-                }
-                val url = AppController.updates.fetchSmartTubeApkUrl()
-                if (url == null || cancelled) {
+                val info = AppController.updates.fetchSmartTubeApkInfo()
+                if (info == null || cancelled.get()) {
                     activity.runOnUiThread {
                         smartTubeProgress?.dismiss()
                         smartTubeProgress = null
-                        Log.d("ZapretTV", "SmartTube: fetch URL returned null")
-                        AppController.toast("Не удалось получить ссылку со SmartTube. Проверьте интернет и попробуйте снова.")
+                        smartTubeDownloadCancel = null
+                        if (!cancelled.get()) AppController.toast("Не удалось получить подходящий APK с SHA-256 для SmartTube.")
                     }
                     return@Thread
                 }
-                Log.d("ZapretTV", "SmartTube: URL=$url")
-                activity.runOnUiThread {
-                    smartTubeProgress?.setMessage("Скачиваю SmartTube APK…")
-                }
-                val file = AppController.updates.downloadSmartTubeApk(url, cancelled = { cancelled }) { pct, msg ->
+                Log.d("ZapretTV", "SmartTube: selected asset " + info.name)
+                activity.runOnUiThread { smartTubeProgress?.setMessage("Скачиваю " + info.name + "…") }
+                val file = AppController.updates.downloadSmartTubeApk(info, cancelled = { cancelled.get() }) { pct, msg ->
                     activity.runOnUiThread {
-                        if (pct >= 0) {
-                            smartTubeProgress?.setProgress(pct)
-                            smartTubeProgress?.setMessage(msg)
-                        } else {
-                            smartTubeProgress?.setMessage(msg)
-                        }
+                        if (pct >= 0) smartTubeProgress?.setProgress(pct)
+                        smartTubeProgress?.setMessage(msg)
                     }
                 }
                 activity.runOnUiThread {
                     smartTubeProgress?.dismiss()
                     smartTubeProgress = null
-                    if (!cancelled && file != null && file.exists()) {
-                        Log.d("ZapretTV", "SmartTube: downloaded ${file.length()} bytes")
-                        AppController.toast("SmartTube APK скачан (${(file.length() / 1024 / 1024)} МБ). Открываю установщик…")
+                    smartTubeDownloadCancel = null
+                    if (!cancelled.get() && file != null && file.exists()) {
+                        AppController.toast("SmartTube APK проверен по SHA-256. Открываю установщик…")
                         activity.installSmartTubeApk()
-                    } else if (!cancelled) {
+                    } else if (!cancelled.get()) {
                         val err = AppController.updates.downloadError
-                        Log.e("ZapretTV", "SmartTube download failed: $err")
-                        AppController.toast("Не удалось скачать SmartTube: ${err ?: "ошибка"}. Попробуйте снова.")
+                        AppController.toast("Не удалось скачать SmartTube: " + (err ?: "ошибка") + ". Попробуйте снова.")
                     }
                 }
             } catch (e: Exception) {
-                Log.e("ZapretTV", "SmartTube download thread crashed: ${e.message}", e)
+                Log.e("ZapretTV", "SmartTube download failed", e)
                 activity.runOnUiThread {
                     smartTubeProgress?.dismiss()
                     smartTubeProgress = null
-                    AppController.toast("Ошибка скачивания SmartTube: ${e.message}")
+                    smartTubeDownloadCancel = null
+                    if (!cancelled.get()) AppController.toast("Ошибка скачивания SmartTube: " + e.message)
                 }
             }
         }, "zapret-smarttube-download")
@@ -519,9 +543,9 @@ class SettingsScreen(activity: MainActivity) : BaseScreen(activity) {
     }
 
     private fun cancelSmartTubeDownload() {
+        smartTubeDownloadCancel?.set(true)
         smartTubeProgress?.setMessage("Отмена загрузки…")
     }
-
     private fun openSmartTubeReleasePage() {
         val uri = Uri.parse("https://github.com/yuliskov/SmartTubeNext/releases/latest")
         val intent = Intent(Intent.ACTION_VIEW, uri)
@@ -559,7 +583,7 @@ class SettingsScreen(activity: MainActivity) : BaseScreen(activity) {
         val msg = if (defaultHint.isNotBlank()) {
             "Оставьте пустым, чтобы использовать значение по умолчанию:\n$defaultHint"
         } else {
-            if (isApkManifest) "JSON {versionCode, versionName, apkUrl, notes} или ссылка GitHub API /releases/latest. Пусто — самообновление APK выключено."
+            if (isApkManifest) "По умолчанию используется GitHub Releases проекта Zapret TV. Для своего источника укажите HTTPS URL JSON или GitHub Releases API. Очистите поле, чтобы отключить самообновление."
             else "Введите URL."
         }
         showInputDialog(
@@ -568,9 +592,13 @@ class SettingsScreen(activity: MainActivity) : BaseScreen(activity) {
             hint = defaultHint.ifBlank { "https://…" },
             inputTypeFlags = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI,
             validate = { value ->
-                if (value.isNotEmpty() && !value.startsWith("http://", true) && !value.startsWith("https://", true)) {
-                    "Ссылка должна начинаться с http:// или https://"
-                } else null
+                when {
+                    value.isNotEmpty() && isApkManifest && !value.startsWith("https://", true) ->
+                        "Для обновлений APK нужна HTTPS-ссылка"
+                    value.isNotEmpty() && !value.startsWith("http://", true) && !value.startsWith("https://", true) ->
+                        "Ссылка должна начинаться с http:// или https://"
+                    else -> null
+                }
             }
         ) { value ->
             when {
@@ -579,7 +607,14 @@ class SettingsScreen(activity: MainActivity) : BaseScreen(activity) {
                 title.startsWith("База целей") -> p.sitesBaseUrl = value
                 else -> p.apkManifestUrl = value
             }
-            AppController.toast("Сохранено. Новые источники применятся при следующей проверке обновлений")
+            AppController.toast(
+                if (isApkManifest) {
+                    if (value.isBlank()) "Самообновление APK выключено"
+                    else "Источник обновлений APK сохранён"
+                } else {
+                    "Сохранено. Новые источники применятся при следующей проверке обновлений"
+                }
+            )
             refresh()
             row.post { row.requestFocus() }
         }
@@ -615,7 +650,12 @@ class SettingsScreen(activity: MainActivity) : BaseScreen(activity) {
         urlValue(listsUrlValue, p.listsBaseUrl, "по умолчанию")
         urlValue(strategiesUrlValue, p.strategiesUrl, "по умолчанию")
         urlValue(sitesUrlValue, p.sitesBaseUrl, "по умолчанию")
-        urlValue(apkUrlValue, p.apkManifestUrl, "не задан")
+        apkUrlValue.text = when {
+            p.apkManifestUrl.isBlank() -> "выключено"
+            p.usesDefaultApkManifestUrl -> "GitHub Releases • по умолчанию"
+            else -> "изменено"
+        }
+        apkUrlValue.setTextColor(if (p.apkManifestUrl.isBlank()) Pal.MUTED else Pal.ACCENT)
 
         batteryValue.text = if (p.batteryPromptShown) "Запрос отправлен" else "Не настроено"
         batteryValue.setTextColor(if (p.batteryPromptShown) Pal.ACCENT else Pal.MUTED)
@@ -627,14 +667,26 @@ class SettingsScreen(activity: MainActivity) : BaseScreen(activity) {
         proxyValue.setTextColor(if (p.proxyMode || p.proxyOnly) Pal.ACCENT else Pal.MUTED)
 
         val smtInstalled = activity.packageManager.getLaunchIntentForPackage("com.teamsmart.videomanager.tv") != null
-        smartTubeValue.text = if (smtInstalled) "Установлен • ${lanIpPort()}" else "Не установлен • ${lanIpPort()}"
+        val smartTubeAddress = smartTubeProxyAddress()
+        smartTubeValue.text = if (smtInstalled) "Установлен • " + smartTubeAddress else "Не установлен • " + smartTubeAddress
         smartTubeValue.setTextColor(if (smtInstalled) Pal.ACCENT else Pal.MUTED)
 
         quicValue.text = if (p.blockQuic) "ВКЛ" else "ВЫКЛ"
         quicValue.setTextColor(if (p.blockQuic) Pal.ACCENT else Pal.MUTED)
     }
 
-    /** Локальный LAN-IP + порт прокси для отображения в настройках. */
+    /** Address for SmartTube on this same TV; LAN address is only for the explicit shared-proxy mode. */
+    private fun smartTubeProxyAddress(): String {
+        // SmartTube runs on this same TV, so loopback is correct for both VPN and local proxy.
+        val port = if (AppController.prefs.proxyMode) {
+            AppController.prefs.proxyPort
+        } else {
+            ZapretVpnService.PROXY_PORT
+        }
+        return "127.0.0.1:" + port
+    }
+
+    /** LAN-IP + port is only needed when the proxy is bound on all interfaces. */
     private fun lanIpPort(): String {
         val port = ZapretVpnService.PROXY_PORT
         return try {

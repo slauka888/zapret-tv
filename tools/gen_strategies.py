@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Builds app assets/strategies.json from the ByeDPIAndroid strategy list.
+"""Builds app assets/strategies.json from the ByeByeDPI strategy list.
 
 The strategy option strings are functional parameters collected by the
-ByeDPIAndroid project (GPL-3.0); human-readable Russian names and the extra
+ByeByeDPI project (GPL-3.0); human-readable Russian names and the extra
 presets are generated here for Zapret TV.
 """
 import json
@@ -11,7 +11,7 @@ import shlex
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-SRC = ROOT / "_ref" / "ByeDPIAndroid" / "app" / "src" / "main" / "assets" / "proxytest_strategies.list"
+SRC = ROOT / "_ref" / "ByeByeDPI" / "app" / "src" / "main" / "assets" / "proxytest_strategies.list"
 OUT = ROOT / "app" / "src" / "main" / "assets" / "strategies.json"
 
 
@@ -116,7 +116,15 @@ def describe(argstr: str) -> str:
 
 
 def main():
-    raw = [l.strip() for l in SRC.read_text(encoding="utf-8").splitlines() if l.strip()]
+    if not SRC.is_file():
+        raise SystemExit(
+            "Missing upstream strategy list. Clone romanvht/ByeByeDPI into _ref/ByeByeDPI first."
+        )
+    raw = [
+        line.strip()
+        for line in SRC.read_text(encoding="utf-8").splitlines()
+        if line.strip() and not line.lstrip().startswith("#")
+    ]
     strategies = [
         {
             "id": "flowseal",
@@ -140,18 +148,47 @@ def main():
             "id": "byedpi-default",
             "name": "ByeDPI: OOB 1 + TLSrec -5",
             "args": "-o1 -a1 -r-5+se",
-            "note": "Команда по умолчанию из ByeDPIAndroid",
+            "note": "Команда по умолчанию из ByeByeDPI",
         },
     ]
+    seen_args = {item["args"] for item in strategies}
     for idx, line in enumerate(raw, 1):
+        # Upstream lists can contain the same command more than once.
+        if line in seen_args:
+            continue
+        seen_args.add(line)
         strategies.append({
             "id": f"s{idx:02d}",
             "name": f"{idx:02d}. {describe(line)}",
             "args": line,
         })
+    # Preserve manually curated community and NetFix profiles on regeneration.
+    existing = {}
+    if OUT.is_file():
+        try:
+            existing_doc = json.loads(OUT.read_text(encoding="utf-8"))
+            existing = {
+                item.get("id"): item
+                for item in existing_doc.get("strategies", [])
+                if isinstance(item, dict) and item.get("id")
+            }
+        except (OSError, ValueError):
+            existing = {}
+
+    generated_ids = {item["id"] for item in strategies}
+    generated_args = {item["args"] for item in strategies}
+    for strategy_id, item in existing.items():
+        args = item.get("args", "")
+        if strategy_id in generated_ids or not args or args in generated_args:
+            continue
+        if strategy_id.startswith(("comm-", "netfix-")):
+            strategies.append(item)
+            generated_ids.add(strategy_id)
+            generated_args.add(args)
+
     doc = {
         "version": 1,
-        "updated": "2026-12-28",
+        "updated": "2026-12-29",
         "sni": "www.google.com",
         "strategies": strategies,
     }
