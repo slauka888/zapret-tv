@@ -312,12 +312,18 @@ export class DiagnosticsRegistry {
     if (!attemptGate.ok) return jsonResponse(attemptGate.body, attemptGate.status);
 
     if (!this.env.GITHUB_TOKEN || !this.env.RATE_LIMIT_HMAC_SECRET) {
+      console.error("pairing_config_blocked", {
+        githubTokenPresent: Boolean(this.env.GITHUB_TOKEN),
+        rateLimitSecretPresent: Boolean(this.env.RATE_LIMIT_HMAC_SECRET)
+      });
       return jsonResponse({ ok: false, error: "pairing_not_configured" }, 503);
     }
-    const config = await this.loadPairingConfig();
-    if (!config) {
+    const configStatus = await this.loadPairingConfigStatus();
+    if (!configStatus.config) {
+      console.error("pairing_config_load_failed", { reason: configStatus.status });
       return jsonResponse({ ok: false, error: "pairing_not_configured" }, 503);
     }
+    const config = configStatus.config;
     const nowSeconds = Math.floor(now / 1000);
     if (nowSeconds > config.expiresAt) {
       return jsonResponse({ ok: false, error: "pairing_code_invalid" }, 410);
@@ -326,7 +332,10 @@ export class DiagnosticsRegistry {
     let submittedHash;
     try {
       submittedHash = await derivePairingCodeHash(code, config.salt, config.iterations);
-    } catch (_) {
+    } catch (error) {
+      console.error("pairing_hash_derivation_failed", {
+        errorName: error && typeof error.name === "string" ? error.name : "Error"
+      });
       return jsonResponse({ ok: false, error: "pairing_not_configured" }, 503);
     }
     if (!constantTimeEqual(submittedHash, config.hash)) {
