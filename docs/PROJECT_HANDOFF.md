@@ -61,3 +61,15 @@ Known test device: HARTENS HTY-55UHD06B-S2, Android 9, 32-bit ARM (`armeabi-v7a`
 - CI: `.github/workflows/build.yml`
 
 Diagnostics remain user-initiated and Developer-only. No automatic telemetry/report upload. Never merge the Draft PR or alter Stable without explicit approval.
+
+
+## 2026-12-30 04:52 UTC — Pairing server configuration investigation
+
+- Feature branch commit before this handoff refresh: `888d3b06098c0c679b1754f5e58ae78c3706f8bf`; PR #3 remains open Draft and unmerged.
+- CI for that exact SHA: diagnostics Worker test step passed on both push run #264 (ID `52682078539`) and PR run (ID `52682087292`). Push run Android unit tests were still in progress at last check; do not claim full CI complete until run conclusion is successful.
+- Developer diagnostics Worker version #11 (`a696360a-4d88-4c57-a444-160a3a5499f7`) was deployed to 100% traffic via deployment `64274a70-8be2-452b-b994-e4a8bc3aac70` at 2026-12-30 04:51:28 UTC. Existing secret bindings and Durable Object namespace were preserved and verified.
+- New read-only endpoint: `GET /health/pairing`. It returns only a safe status (e.g. ready, GitHub HTTP status category, missing secret, invalid file, expired) and expiry timestamp when ready; it never returns credentials, pairing code, salt or digest.
+- The active private control file `.control/active-pairing.json` was refreshed on diagnostics repository main at commit `6dfbca46c71a3804caad12ac8c0d13cfde0aad31`. The salted PBKDF2-HMAC-SHA256 digest for the 12-digit code was independently verified; `expiresAt=1798609628` (2026-12-30 05:47:08 UTC). Raw code is not stored in Git.
+- The Developer app reported `pairing_not_configured` (HTTP 503), which occurs before code verification. Therefore the last TV failure does not prove the code was wrong or consumed. Cloudflare API confirms both secret binding names and the DO namespace exist, but binding metadata does not prove the GitHub token value is valid or has access to the private repository.
+- Last required next action: retrieve the JSON body from `https://zapret-tv-diagnostics.grizzled-bite.workers.dev/health/pairing` in a user browser. Use its `pairing` status to determine whether the Worker can read the private file. If it reports a GitHub 401/403/404, repair the Worker GitHub token; do not issue more pairing codes until server status is ready.
+- No Android source changed in the health endpoint commit. A Developer APK rebuild is not needed for this server-side check; Stable, signing keys, and the Draft PR remain untouched.

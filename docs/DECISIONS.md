@@ -124,3 +124,20 @@ The Android VpnService excludes the app package from its own TUN. Diagnostics re
 - Stable networking, package identity, signing and update channel remain unchanged.
 
 **Status:** Accepted for Developer diagnostics.
+
+
+## 2026-12-30 — Expose a credential-safe diagnostics pairing health status
+
+**Decision**
+- Provide a read-only `GET /health/pairing` endpoint to check whether the Worker has a valid active pairing configuration.
+- Return only a coarse reason code and expiry when ready. Never return the code, salt, digest, token, or private repository contents.
+- Keep detailed runtime logging disabled; the endpoint performs a single bounded read of the small private control file.
+
+**Reason**
+The Android client intentionally maps several backend setup failures to one privacy-safe message. During setup, that message did not distinguish an expired/invalid configuration from a missing or unauthorized GitHub repository token. A minimal health response permits diagnosis without collecting device identifiers or request data.
+
+**Consequences**
+- Use the endpoint only for operational diagnosis; do not treat HTTP health as proof that a pairing code has been accepted by the TV.
+- Repair Worker bindings or private-repository token access based on the returned status, then refresh the pairing code only after the endpoint reports `ready`.
+
+**Status:** Accepted for Developer diagnostics.
