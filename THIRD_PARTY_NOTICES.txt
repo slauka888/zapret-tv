@@ -36,3 +36,10 @@ Their licenses are reproduced in the LICENSE file (GNU GPL v3 only) where requir
 The app's own source code is licensed under the GNU General Public License v3.0
 (see LICENSE). If you distribute a build, include this notice and the license
 text, and provide the corresponding source (for example, this repository).
+
+6) Android Mail (JavaMail for Android)
+   Project: https://github.com/javaee/javamail
+   Maven Central: com.sun.mail:android-mail:1.6.8
+   License: EDL-1.0; EPL-2.0 OR GPL-2.0 WITH Classpath-exception-2.0
+   Used as: SMTP transport and MIME message/JSON attachment support for
+   user-initiated Gmail diagnostics in the Developer application.

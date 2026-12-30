@@ -100,3 +100,10 @@ A code task is complete only when:
 - Handoff and decision records are updated.
 
 A distribution task is complete only when its channel-specific acceptance gate passes. A user-facing update task is complete only when the app can discover the published update—not merely when an APK exists.
+
+
+## Gmail diagnostics verification
+
+- The Developer app uses smtp.gmail.com:465 with implicit TLS. CI may validate SMTP properties and MIME JSON attachment construction, but must not send a real email.
+- Never place an App Password in repository files, Gradle properties, CI variables, screenshots, issue comments, logs, or chat. The credential is entered on the TV and encrypted with Android Keystore.
+- A successful SMTP submission means Gmail accepted the message; inbox delivery and spam filtering are outside CI verification.

@@ -120,3 +120,17 @@ Diagnostics remain user-initiated and Developer-only. No automatic telemetry/rep
 - Root cause was reinforced by the local build configuration: Robolectric `4.14.1` plus an explicit `robolectric.dependency.repo.url=https://repo.maven.apache.org/maven2` / repo ID forced a single Maven Central host and prevented the dependency resolver's fallback.
 - Verified upstream Robolectric `4.18.1` includes a Maven Central -> Google Maven mirror fallback when the default Central repository is unavailable; upstream change `a96f28107929ad51b94d89cc1386c057c045fa07` documents Central rate limiting as the reason.
 - Updated the test dependency to `4.18.1` and removed the explicit repository URL/ID override. Unit tests and Android SDK configuration otherwise unchanged. Next push run must pass exact-SHA Worker tests, all Robolectric tests, lint, Developer APK build, upload and the Developer publish job before declaring a build available.
+
+
+## 2026-12-30 12:16 +03:00 — Developer diagnostics switched to direct Gmail SMTP
+
+- Implementation commit: f65a7d934f2905300dfae75e7c9f113aaa53dd80 on work/diagnostics-hardening. PR #3 remains open Draft and unmerged; master is unchanged.
+- Replaced the Android diagnostics pairing/Worker uploader with direct Gmail SMTP, a JSON attachment, and a TV setup dialog for sender/recipient plus Google App Password.
+- App Password is AES-GCM encrypted using an Android Keystore key and stored as ciphertext only in private preferences.
+- SMTP uses smtp.gmail.com:465 implicit TLS, certificate identity checking and bounded timeouts. SMTP follows the active local ByeDPI SOCKS5 proxy when VPN/proxy is running; there is no direct fallback after proxy failure.
+- Developer settings expose Send diagnostics and Configure Gmail; Stable remains excluded. Existing DiagnosticReport sanitization is unchanged.
+- Added Android Mail 1.6.8 and regression tests for address/password normalization, SMTP TLS/timeout and SOCKS properties, and JSON attachment generation.
+- Previous Developer prerelease dev-100280 is still the old Worker-based APK. Do not call it the Gmail version.
+- Push workflow run #52720692081 and PR workflow #52720699502 were queued/in progress when this note was first written; verify current exact-SHA workflow state before release.
+- Device-side mail delivery remains untested until a Google App Password is entered locally on the TV. Never request the App Password in chat.
+- Next: inspect exact-SHA CI results, resolve failures, and verify the resulting Developer prerelease asset.

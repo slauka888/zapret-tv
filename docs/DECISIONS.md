@@ -205,3 +205,27 @@ The upstream resolver change directly addresses Maven Central rate limiting and 
 - No production application behavior or packaged runtime dependencies are changed; this is test-only dependency configuration.
 
 **Status:** Accepted for Developer CI.
+
+
+## 2026-12-30 — Send Developer diagnostics directly through Gmail SMTP
+
+**Context**
+The Worker pairing and hosted report-ingress flow required separately configured services and repeated one-time codes. The user requested that the TV send diagnostic reports directly to their Gmail mailbox.
+
+**Decision**
+- Developer-only diagnostics send a user-initiated email using Gmail SMTP at smtp.gmail.com:465 with implicit TLS and server identity checks.
+- The sender authenticates with a Google App Password entered on the TV. The report is attached as zapret-tv-diagnostics.json; the recipient defaults to the sender address and can be changed in settings.
+- The app encrypts the App Password with AES-GCM using a non-exportable Android Keystore key. Only ciphertext and IV are stored in private app preferences. No password is embedded in the APK, repository, diagnostics report, CI or chat.
+- When local ByeDPI SOCKS5 is running, the SMTP session uses that proxy. Otherwise it connects directly. There is no automatic direct retry after a proxied failure.
+- The new Android app path does not use the Cloudflare Worker, Supabase, GitHub token, pairing code, or private diagnostics repository. Their existing infrastructure is not modified by this code change.
+- Stable package com.zapret.tv has no diagnostics UI or SMTP credentials. Developer package remains com.zapret.tv.debug.
+
+**Alternatives**
+Google Sign-In/OAuth requires OAuth client setup and an interactive token lifecycle. The App Password route was selected for this TV-only workflow and can be revoked by the account owner.
+
+**Consequences**
+- Google App Passwords require 2-Step Verification and may be unavailable for accounts using only security keys, some organization accounts, or Advanced Protection. Never ask the user to paste this password in chat; it is entered only on the TV.
+- CI tests validate configuration, TLS settings, proxy routing properties and MIME attachment construction. CI must never send a real email or contain a real credential.
+- SMTP acceptance means Gmail accepted the message for delivery; it does not prove inbox delivery.
+
+**Status:** Accepted for Developer diagnostics; supersedes the Worker pairing/upload decisions for the Android app path.
