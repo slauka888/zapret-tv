@@ -159,3 +159,10 @@ The Gmail SMTP uploader and settings dialog now live in src/debug/java; the mail
 - PR #1 закрыт как устаревший (наработки вошли в #3). PR #2: job публикации Developer отключён коммитом `0bcd654`; run `53326048215` — verify success, publish и release jobs skipped; новых `dev-*` релизов из PR #2 нет.
 - Ветка `work/diagnostics-hardening` обновлена merge с `master` (`e6b10c4`): конфликт `.github/workflows/build.yml` разрешён в пользу ветки; для тегов `v*` добавлен шаг подготовки release-keystore из секретов (`KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`) — без них сборка на теге падает с явной ошибкой, а не публикует unsigned APK; `Prepare Stable dist` требует подписанный `app-release.apk`.
 - Следующее действие: проверить exact-SHA CI и новый Developer prerelease для merge-коммита; затем физическая проверка Gmail-диагностики на ТВ (пароль приложения Google вводится только на телевизоре; перед установкой обновления выключить Zapret VPN).
+
+
+## 2027-01-02 — Финальная проверка merge-коммита
+
+- `work/diagnostics-hardening` head `488a7e54ac0989e7f0ba94a4f5ad459f2e8613cc`: push run `53326765903` — success (build + `Publish Developer update channel`), PR run `53326771333` — success. Опубликован prerelease `dev-100295` (target `488a7e5...`, asset `zapret-tv-developer.apk`, 2 860 708 байт, SHA-256 `bb4ef7cd4e98823f553d3d178edc8d4e0ba3a4225fec41fe978dbd877b33761d`); скачанный APK сверен по SHA-256, `aapt2` подтвердил package `com.zapret.tv.debug`, versionCode `100295`, versionName `1.1.0-dev.295`; DEX содержит Gmail SMTP, `libbox` отсутствует. PR #3 mergeable, остаётся Draft.
+- PR #2 после изменения `master` стал конфликтующим с ним (CONFLICTING); публикация отключена, ветка открыта до решения пользователя.
+- Следующее действие: решение пользователя о promotion/merge PR #3 и физическая проверка Gmail-диагностики на ТВ (перед обновлением выключить Zapret VPN; пароль приложения Google вводится только на телевизоре).
