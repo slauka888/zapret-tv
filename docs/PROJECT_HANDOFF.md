@@ -1,6 +1,6 @@
 # Project handoff — Zapret TV
 
-Last reviewed: 2026-12-30
+Last reviewed: 2027-01-02
 
 ## What this project is
 
@@ -21,13 +21,14 @@ Known test device: HARTENS HTY-55UHD06B-S2, Android 9, 32-bit ARM (`armeabi-v7a`
 
 ## Live repository state
 
-- Active branch: `work/diagnostics-hardening`.
-- Diagnostics network fix commit: `c119d8d05ca66f9667112a11ed8c706381a3d88f`.
-- Draft PR #3: https://github.com/slauka888/zapret-tv/pull/3 — open, Draft, unmerged.
-- Stable `master` last confirmed SHA: `78d3e979e561085179e79c2b4717086809ef6722`; Stable has not been changed.
-- Push workflow run #260 (run ID `52618855445`) for fix commit `c119d8d05ca66f9667112a11ed8c706381a3d88f` was in progress at this snapshot. Worker test step passed; Android SDK setup was still running. Do not report Developer APK as ready until exact-head CI and publish job succeed.
-- Latest published Developer prerelease is [dev-100258](https://github.com/slauka888/zapret-tv/releases/tag/dev-100258), version `1.1.0-dev.258`, versionCode `100258`, APK SHA-256 `98b68a17e65d6cf5334c84155221430166276713a65932824dadbd11237304dc`, target commit `b8fc006d1090dbb9bad214b475c1753829441011`.
-- Stable build/publish jobs were skipped. Do not merge PR #3 or publish Stable.
+- Active branch: `work/diagnostics-hardening`, head `0be4247d5d332bd7f563d4c104b3d26df8d28355`.
+- Draft PR #3: https://github.com/slauka888/zapret-tv/pull/3 — open, Draft, MERGEABLE, unmerged.
+- Stable `master` last confirmed SHA: `c26ef6185faca2a63138f069eec169da0e257602` (build fix only; no feature merge, no Stable release/tag created).
+- Exact-SHA CI for `0be4247d5d332bd7f563d4c104b3d26df8d28355`: push run `53332687677` — success (build + Publish Developer update channel); PR run `53332693265` — success. Local unit tests 32/32 and `:app:lintRelease` passed on the same source.
+- Latest published Developer prerelease is [dev-100299](https://github.com/slauka888/zapret-tv/releases/tag/dev-100299), version `1.2.0-dev.299`, versionCode `100299`, APK SHA-256 `03a457a38f0f2ba5318be0285940fd1d533c9147a204f4c8852ae31bdb577201`, target commit `0be4247d5d332bd7f563d4c104b3d26df8d28355`. Downloaded asset matches the GitHub digest; `aapt2` confirmed package `com.zapret.tv.debug`, versionCode `100299`, versionName `1.2.0-dev.299`; bundled `strategies.json` has 76 strategies including `direct`; DEX contains the new DoH/probe strings.
+- PR #3 also prepares Stable versionCode `3` / versionName `1.2.0` and derives the Developer release name from the base version. Stable has not been tagged or published. Do not merge PR #3 or publish Stable without explicit user approval.
+- A docs-only follow-up push publishes one more `dev-*` prerelease with the same code; verify it by its target commit and exact-SHA CI rather than by the version number in this snapshot.
+- Dated sections below are historical snapshots; use this block and the newest dated section for current state.
 
 ## Developer diagnostics — active investigation
 
@@ -166,3 +167,29 @@ The Gmail SMTP uploader and settings dialog now live in src/debug/java; the mail
 - `work/diagnostics-hardening` head `488a7e54ac0989e7f0ba94a4f5ad459f2e8613cc`: push run `53326765903` — success (build + `Publish Developer update channel`), PR run `53326771333` — success. Опубликован prerelease `dev-100295` (target `488a7e5...`, asset `zapret-tv-developer.apk`, 2 860 708 байт, SHA-256 `bb4ef7cd4e98823f553d3d178edc8d4e0ba3a4225fec41fe978dbd877b33761d`); скачанный APK сверен по SHA-256, `aapt2` подтвердил package `com.zapret.tv.debug`, versionCode `100295`, versionName `1.1.0-dev.295`; DEX содержит Gmail SMTP, `libbox` отсутствует. PR #3 mergeable, остаётся Draft.
 - PR #2 после изменения `master` стал конфликтующим с ним (CONFLICTING); публикация отключена, ветка открыта до решения пользователя.
 - Следующее действие: решение пользователя о promotion/merge PR #3 и физическая проверка Gmail-диагностики на ТВ (перед обновлением выключить Zapret VPN; пароль приложения Google вводится только на телевизоре).
+
+
+
+## 2027-01-02 — DoH в автотесте, googlevideo в пробах и проверка пути ISP
+
+**Что изменено (коммит `0be4247d5d332bd7f563d4c104b3d26df8d28355`)**
+- `StrategyTester`: хосты проб резолвятся через DoH (Cloudflare/Google/AdGuard по bootstrap-IP) один раз на запуск, с откатом на системный DNS; сами пробы идут через OkHttp HTTP/1.1 и SOCKS5-прокси стратегии с SNI исходного хоста. Событие диагностики `probe_dns` пишет только статус/количество/длительность.
+- YouTube-пробы: в первые 6 целей добавлены `https://redirector.googlevideo.com/generate_204` и `https://manifest.googlevideo.com/generate_204`.
+- `DoHClient`: перебор Cloudflare `1.1.1.1` → Google `8.8.8.8` → AdGuard `94.140.14.14` с bootstrap-IP; для каждого провайдера сначала через SOCKS5, затем напрямую; запоминание последнего успешного; проверка ID/QR ответа. Прямой fallback безопасен, потому что пакет приложения исключён из собственного VpnService через `addDisallowedApplication(packageName)`.
+- `strategies.json`/`tools/gen_strategies.py`: 76 стратегий, добавлены `direct` (`-R 99`) и пресеты из hufrea/byedpi#393.
+- `app/build.gradle`: Stable versionCode `3`, versionName `1.2.0`; workflow публикации Developer берёт базовую версию из `app/build.gradle` (имя релиза `1.2.0-dev.<run>`).
+- Документация: `docs/DECISIONS.md`, `docs/DIAGNOSTICS.md`, `ROADMAP.md` (исправлены устаревшие утверждения про фильтрацию AAAA, дроп TCP/853 и гипотезу stateful TLS reassembly).
+
+**Проверка**
+- Локально: `:app:testDebugUnitTest` — 32 теста, 0 падений (включая новые `DnsWireTest` и `DoHClientTest`), `:app:lintRelease` — success.
+- Exact-SHA CI: push run `53332687677` — success, включая `Publish Developer update channel`; PR run `53332693265` — success.
+- Опубликован prerelease `dev-100299`: asset `zapret-tv-developer.apk`, 2 866 920 байт, SHA-256 `03a457a38f0f2ba5318be0285940fd1d533c9147a204f4c8852ae31bdb577201` (совпал с digest GitHub); `aapt2`: package `com.zapret.tv.debug`, versionCode `100299`, versionName `1.2.0-dev.299`.
+
+**Что выяснено о сети (без публикации личных IP)**
+- На ПК был активен ZoogVPN TUN с маршрутами `0.0.0.0/1` и `128.0.0.0/1`, поэтому обычные проверки через default route шли не через провайдера. Принудительный выход через Ethernet (`IP_UNICAST_IF`) показал: UDP:53 на роутер и публичные резолверы не отвечает, а DoH по TCP/443 через bootstrap-IP работает у всех трёх провайдеров; прямой TLS к `www.youtube.com`, `redirector.googlevideo.com`, `manifest.googlevideo.com` и реальным rr-хостам проходит (204, в т.ч. серии 10/10).
+- Вывод: гипотеза «stateful TLS reassembly блокирует все локальные desync» не подтверждена; наиболее вероятная причина прежних `bestId=null` и неработающего YouTube — системный DNS в автотесте, отсутствие googlevideo в пробах и/или старая Stable-сборка на ТВ без DoH/блокировки QUIC. Тесты официального ByeDPI Windows 17.3 через default route шли через ZoogVPN и не являются доказательством поведения DPI провайдера.
+
+**Открытые риски и следующее действие**
+- Физическая проверка на ТВ ещё не выполнена. Неизвестно, какая сборка установлена на HARTENS: тег `v1.1.0` не содержит `DoHClient`/`IcmpTunnelProxy`/`QuicIcmpInterceptor`, поэтому при Stable 1.1.0 DNS/QUIC-обход на ТВ не работает независимо от стратегий.
+- Нужно решение пользователя: (а) разрешить merge PR #3 в `master` и публикацию Stable `v1.2.0` (versionCode 3 > 2, тег `v1.2.0`) для обновления Stable на ТВ, или (б) установить вручную `dev-100299` (перед установкой выключить Zapret VPN; package `com.zapret.tv.debug` ставится рядом). После установки: запустить автотест, проверить в диагностике `probe_dns` = `ok` и прохождение googlevideo-проб, выбрать `direct` или лучшую стратегию, проверить YouTube; при неудаче отправить Gmail-диагностику (пароль приложения вводится только на ТВ).
+- PR #2 остаётся открытым и конфликтующим; `.control/active-pairing.json` в `zapret-diagnoz` — просроченный legacy; отправка Gmail на ТВ не проверялась. Merge PR #3, Stable-тег и релиз не выполнялись.
