@@ -67,6 +67,34 @@ jobs:
         if: github.event_name == 'pull_request' || startsWith(github.ref, 'refs/heads/work/') || startsWith(github.ref, 'refs/heads/fix/')
         run: ./gradlew :app:assembleDebug -PdeveloperBuildNumber=${{ github.run_number }} --console=plain
 
+      - name: Prepare release signing key
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          for name in KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            value="${!name:-}"
+            if [[ -z "$value" ]]; then
+              echo "::error::Missing Actions secret: $name. Configure the existing release keystore secrets; CI will not generate a replacement signing key."
+              exit 1
+            fi
+          done
+          mkdir -p signing
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > signing/zapret-release.jks
+          test -s signing/zapret-release.jks
+          cat > signing/keystore.properties <<EOF
+          storeFile=signing/zapret-release.jks
+          storePassword=$KEYSTORE_PASSWORD
+          keyAlias=$KEY_ALIAS
+          keyPassword=$KEY_PASSWORD
+          EOF
+          chmod 600 signing/zapret-release.jks signing/keystore.properties
+
       - name: Build Stable APK
         if: startsWith(github.ref, 'refs/heads/master') || startsWith(github.ref, 'refs/heads/main') || startsWith(github.ref, 'refs/tags/v')
         run: ./gradlew :app:assembleRelease --console=plain
@@ -98,7 +126,9 @@ jobs:
         run: |
           mkdir -p dist
           apk="dist/zapret-tv-${{ steps.ver.outputs.name }}.apk"
-          cp app/build/outputs/apk/release/app-release.apk "$apk"
+          src=app/build/outputs/apk/release/app-release.apk
+          test -s "$src"
+          cp "$src" "$apk"
           python3 tools/make_manifest.py --apk "$apk" \
             --url "https://github.com/${{ github.repository }}/releases/download/${GITHUB_REF_NAME}/zapret-tv-${{ steps.ver.outputs.name }}.apk" \
             --out dist/update.json
