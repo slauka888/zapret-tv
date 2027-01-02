@@ -71,10 +71,9 @@ jobs:
 
   publish-developer:
     name: Publish Developer update channel
-    if: >-
-      needs.verify.result == 'success' &&
-      github.ref == 'refs/heads/fix/master-reliability' &&
-      (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    # Developer channel publishing belongs to work/diagnostics-hardening (PR #3).
+    # Keep this older parallel branch from overwriting dev-* prereleases.
+    if: false
     needs: verify
     runs-on: ubuntu-latest
     permissions:
