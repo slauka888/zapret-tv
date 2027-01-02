@@ -41,7 +41,7 @@ jobs:
       - name: Lint
         run: ./gradlew :app:lintRelease --console=plain
 
-      - name: Build signed release APK
+      - name: Build release APK
         run: ./gradlew :app:assembleRelease --console=plain
 
       - name: Read version
@@ -56,7 +56,9 @@ jobs:
         run: |
           mkdir -p dist
           apk="dist/zapret-tv-${{ steps.ver.outputs.name }}.apk"
-          cp app/build/outputs/apk/release/app-release.apk "$apk"
+          src=$(ls app/build/outputs/apk/release/app-release*.apk | head -n 1)
+          test -n "$src"
+          cp "$src" "$apk"
           python3 tools/make_manifest.py --apk "$apk" \
             --url "https://github.com/${{ github.repository }}/releases/download/v${{ steps.ver.outputs.name }}/zapret-tv-${{ steps.ver.outputs.name }}.apk" \
             --out dist/update.json
