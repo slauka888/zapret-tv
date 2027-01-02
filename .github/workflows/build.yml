@@ -165,6 +165,9 @@ jobs:
               core.setFailed("Superseded Developer build; refusing to publish an outdated update.");
             }
 
+      - name: Checkout version metadata
+        uses: actions/checkout@v4
+
       - name: Download verified Developer APK
         uses: actions/download-artifact@v4
         with:
@@ -176,8 +179,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          base=$(awk -F '"' '/^[[:space:]]*versionName[[:space:]]+/ { print $2; exit }' app/build.gradle)
+          test -n "$base"
           code=$((100000 + GITHUB_RUN_NUMBER))
-          name="1.1.0-dev.${GITHUB_RUN_NUMBER}"
+          name="${base}-dev.${GITHUB_RUN_NUMBER}"
           mv dist/app-debug.apk dist/zapret-tv-developer.apk
           sha256sum dist/zapret-tv-developer.apk
           echo "code=$code" >> "$GITHUB_OUTPUT"

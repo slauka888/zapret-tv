@@ -7,23 +7,28 @@ import com.zapret.tv.data.ServiceRepository
 import com.zapret.tv.data.Strategy
 import com.zapret.tv.data.StrategyRepository
 import com.zapret.tv.data.StrategyResult
+import com.zapret.tv.services.DnsWire
+import com.zapret.tv.services.DoHClient
+import okhttp3.ConnectionPool
+import okhttp3.Dns
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Request
 import java.io.InterruptedIOException
 import java.net.ConnectException
-import java.net.HttpURLConnection
+import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Proxy
 import java.net.SocketException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
-import java.net.URL
 import java.util.concurrent.Callable
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
-import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SSLException
-import javax.net.ssl.SSLContext
 
 data class TestProgress(
     val index: Int,
@@ -70,7 +75,6 @@ class StrategyTester(
     private val services: ServiceRepository
 ) {
     private val TAG = "ZapretTV-Tester"
-    private val sslFactory = SSLContext.getInstance("TLS").apply { init(null, null, null) }.socketFactory
 
     fun run(
         cancelled: AtomicBoolean,
@@ -83,6 +87,30 @@ class StrategyTester(
         val timeout = prefs.testTimeoutMs.coerceIn(800, 8000)
         Log.d(TAG, "Auto-test started. strategies=$total probes=${probes.size} timeout=$timeout")
         record("autotest_started", mapOf("total" to total.toString(), "count" to probes.size.toString()))
+
+        // System DNS on some TV networks cannot resolve YouTube/googlevideo
+        // domains. Resolve probe hosts through DoH once per run so strategies
+        // are judged by TLS/HTTP reachability rather than by broken DNS.
+        val dns = ProbeDns(DoHClient(socksProxyHost = null))
+        val hosts = probes.map { probeHost(it) }
+            .filter { it.isNotEmpty() && !ServiceRepository.looksLikeIp(it) }
+            .distinct()
+        val dnsStarted = SystemClock.elapsedRealtime()
+        val dnsResolved = hosts.count { dns.resolve(it).isNotEmpty() }
+        val dnsStatus = when {
+            hosts.isEmpty() -> "skip"
+            dnsResolved == hosts.size -> "ok"
+            dnsResolved > 0 -> "partial"
+            else -> "failed"
+        }
+        record("probe_dns", mapOf(
+            "phase" to "doh",
+            "status" to dnsStatus,
+            "total" to hosts.size.toString(),
+            "passed" to dnsResolved.toString(),
+            "durationMs" to (SystemClock.elapsedRealtime() - dnsStarted).toInt().toString()
+        ))
+        Log.d(TAG, "Probe DNS resolved $dnsResolved/${hosts.size} hosts via DoH/system")
 
         var best: StrategyResult? = null
         var bestName: String? = null
@@ -98,7 +126,7 @@ class StrategyTester(
             Log.d(TAG, "Testing strategy [${idx + 1}/$total] id=${strategy.id}")
             onProgress(TestProgress(idx + 1, total, strategy.id, strategy.name, "запуск прокси", best))
             val result = try {
-                testOne(strategy, port, probes, timeout, idx, total, cancelled, best, onProgress)
+                testOne(strategy, port, probes, timeout, idx, total, cancelled, best, onProgress, dns)
             } catch (t: Throwable) {
                 Log.e(TAG, "Strategy ${strategy.id} threw exception", t)
                 record("strategy_exception", mapOf(
@@ -156,10 +184,22 @@ class StrategyTester(
         total: Int,
         cancelled: AtomicBoolean,
         best: StrategyResult?,
-        onProgress: (TestProgress) -> Unit
+        onProgress: (TestProgress) -> Unit,
+        dns: ProbeDns
     ): StrategyResult? {
         if (probes.isEmpty() || cancelled.get()) return null
         val session = ProxySession(strategies.resolveArgs(strategy, port), tag = strategy.id)
+        val client = OkHttpClient.Builder()
+            .proxy(Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", port)))
+            .dns(dns.okHttpDns())
+            .connectTimeout(timeout.toLong(), TimeUnit.MILLISECONDS)
+            .readTimeout(timeout.toLong(), TimeUnit.MILLISECONDS)
+            .writeTimeout(timeout.toLong(), TimeUnit.MILLISECONDS)
+            .callTimeout((timeout + 800).toLong(), TimeUnit.MILLISECONDS)
+            .connectionPool(ConnectionPool(0, 1, TimeUnit.MILLISECONDS))
+            .protocols(listOf(Protocol.HTTP_1_1))
+            .retryOnConnectionFailure(false)
+            .build()
         try {
             Log.d(TAG, "Starting ByeDPI strategy ${strategy.id} on port $port")
             session.start()
@@ -182,7 +222,7 @@ class StrategyTester(
                         if (cancelled.get()) {
                             ProbeResult(index + 1, false, timeout, failure = "cancelled")
                         } else {
-                            probe(index + 1, target, port, timeout)
+                            probe(index + 1, target, client, timeout)
                         }
                     }))
                 }
@@ -237,56 +277,48 @@ class StrategyTester(
         }
     }
 
-    private fun probe(index: Int, target: String, port: Int, timeoutMs: Int): ProbeResult {
+    private fun probe(index: Int, target: String, client: OkHttpClient, timeoutMs: Int): ProbeResult {
         val urlText = when {
             target.startsWith("http://", true) || target.startsWith("https://", true) -> target
             ServiceRepository.looksLikeIp(target) -> "http://$target/"
             else -> "https://$target/"
         }
         val started = SystemClock.elapsedRealtime()
-        var connection: HttpURLConnection? = null
         return try {
-            val proxy = Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", port))
-            connection = URL(urlText).openConnection(proxy) as HttpURLConnection
-            if (connection is HttpsURLConnection) connection.sslSocketFactory = sslFactory
-            connection.connectTimeout = timeoutMs
-            connection.readTimeout = timeoutMs
-            connection.instanceFollowRedirects = true
-            connection.useCaches = false
-            connection.requestMethod = "GET"
-            connection.setRequestProperty("Connection", "close")
-            connection.setRequestProperty("Accept-Encoding", "identity")
-            connection.setRequestProperty("Accept", "*/*")
-            connection.setRequestProperty(
-                "User-Agent",
-                "Mozilla/5.0 (Linux; Android TV) AppleWebKit/537.36 Chrome/126.0 Safari/537.36"
-            )
-            val status = connection.responseCode
-            val elapsed = (SystemClock.elapsedRealtime() - started).toInt().coerceAtLeast(1)
-            if (status == 204 || status == 205) {
-                recordProbe(index, true, status, 0L, elapsed, "")
-                ProbeResult(index, true, elapsed, status, 0L)
-            } else if (status in 200..299) {
-                val stream = connection.inputStream
-                val bytes = stream.use { input ->
-                    val buffer = ByteArray(4096)
-                    val count = input.read(buffer, 0, buffer.size)
-                    count.coerceAtLeast(0).toLong()
+            val request = Request.Builder()
+                .url(urlText)
+                .header("Accept-Encoding", "identity")
+                .header("Accept", "*/*")
+                .header(
+                    "User-Agent",
+                    "Mozilla/5.0 (Linux; Android TV) AppleWebKit/537.36 Chrome/126.0 Safari/537.36"
+                )
+                .get()
+                .build()
+            client.newCall(request).execute().use { response ->
+                val status = response.code
+                val elapsed = (SystemClock.elapsedRealtime() - started).toInt().coerceAtLeast(1)
+                if (status == 204 || status == 205) {
+                    recordProbe(index, true, status, 0L, elapsed, "")
+                    ProbeResult(index, true, elapsed, status, 0L)
+                } else if (status in 200..299) {
+                    val bytes = response.body?.byteStream()?.use { input ->
+                        val buffer = ByteArray(4096)
+                        input.read(buffer, 0, buffer.size).coerceAtLeast(0).toLong()
+                    } ?: 0L
+                    val ok = isSuccessfulHttpProbe(status, bytes)
+                    recordProbe(index, ok, status, bytes, elapsed, if (ok) "" else "empty_body")
+                    ProbeResult(index, ok, elapsed, status, bytes, if (ok) "" else "empty_body")
+                } else {
+                    recordProbe(index, false, status, 0L, elapsed, "http_${status}")
+                    ProbeResult(index, false, elapsed, status, 0L, "http_${status}")
                 }
-                val ok = isSuccessfulHttpProbe(status, bytes)
-                recordProbe(index, ok, status, bytes, elapsed, if (ok) "" else "empty_body")
-                ProbeResult(index, ok, elapsed, status, bytes, if (ok) "" else "empty_body")
-            } else {
-                recordProbe(index, false, status, 0L, elapsed, "http_${status}")
-                ProbeResult(index, false, elapsed, status, 0L, "http_${status}")
             }
         } catch (t: Throwable) {
             val elapsed = (SystemClock.elapsedRealtime() - started).toInt().coerceAtLeast(1)
             val failure = classifyFailure(t)
             recordProbe(index, false, null, 0L, elapsed, failure)
             ProbeResult(index, false, timeoutMs, failure = failure)
-        } finally {
-            try { connection?.disconnect() } catch (_: Exception) {}
         }
     }
 
@@ -334,5 +366,71 @@ class StrategyTester(
         } catch (_: Throwable) {
             // Diagnostics must never break the strategy test.
         }
+    }
+}
+
+internal fun probeHost(target: String): String {
+    val trimmed = target.trim()
+    if (trimmed.isEmpty()) return ""
+    val noScheme = if (trimmed.contains("://")) trimmed.substringAfter("://") else trimmed
+    val authority = noScheme.substringBefore('/').substringBefore('?').substringBefore('#')
+    val hostPort = authority.substringAfterLast('@')
+    return if (hostPort.startsWith("[")) hostPort.substringBefore("]") else hostPort.substringBefore(':')
+}
+
+/**
+ * Resolves probe hostnames through DoH first (system DNS on TV networks may be
+ * unable to resolve YouTube/googlevideo), falling back to the system resolver.
+ */
+private class ProbeDns(private val doh: DoHClient) {
+    private val cache = ConcurrentHashMap<String, List<InetAddress>>()
+    private val dns = object : Dns {
+        override fun lookup(hostname: String): List<InetAddress> = resolve(hostname)
+    }
+
+    @Volatile
+    private var dohFailures = 0
+
+    fun okHttpDns(): Dns = dns
+
+    fun resolve(hostname: String): List<InetAddress> {
+        val key = hostname.trim().trimEnd('.').lowercase()
+        if (key.isEmpty()) return emptyList()
+        cache[key]?.let { return it }
+
+        var dohAnswered = false
+        var dohAddresses: List<InetAddress> = emptyList()
+        if (dohFailures < 2) {
+            try {
+                val query = DnsWire.buildQuery(key)
+                val response = doh.resolve(query)
+                if (response != null) {
+                    dohFailures = 0
+                    dohAnswered = true
+                    dohAddresses = DnsWire.parseAddresses(response)
+                } else {
+                    dohFailures++
+                }
+            } catch (_: Throwable) {
+                dohFailures++
+            }
+        }
+
+        val result = if (dohAddresses.isNotEmpty()) {
+            dohAddresses
+        } else {
+            val system = try {
+                InetAddress.getAllByName(key).toList()
+            } catch (_: Throwable) {
+                emptyList()
+            }
+            when {
+                system.isNotEmpty() -> system
+                dohAnswered -> dohAddresses
+                else -> emptyList()
+            }
+        }
+        if (result.isNotEmpty()) cache[key] = result
+        return result
     }
 }

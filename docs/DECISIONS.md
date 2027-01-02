@@ -265,3 +265,23 @@ GitHub Releases API отдаёт поле `digest` (SHA-256) для ассето
 - Хеш считается потоково (буфер 64 КБ), без чтения APK целиком в память.
 
 **Status:** Accepted.
+
+
+## 2027-01-02 — DoH для автотеста, googlevideo в пробах и мультипровайдерный DoH
+
+**Context**
+На сети пользователя системный DNS (UDP:53 на роутер и публичные резолверы) не отвечает, тогда как DoH по TCP/443 через bootstrap-IP работает у Cloudflare (1.1.1.1), Google (8.8.8.8) и AdGuard (94.140.14.14). Прежний автотест открывал `https://www.youtube.com/generate_204` через `HttpURLConnection` с системным DNS, поэтому все стратегии получали DNS-ошибки и `bestId=null`, а пробы вообще не включали googlevideo — главный узел видеопотока. Проверка с принудительным выходом через Ethernet (в обход локального ZoogVPN на ПК) показала, что прямой TLS к `www.youtube.com`, `redirector.googlevideo.com`, `manifest.googlevideo.com` и реальным rr-хостам проходит; утверждение ROADMAP о «stateful TLS reassembly, блокирующем все desync» не подтверждено. Также возможно, что на ТВ установлена старая Stable-сборка без DoH и блокировки QUIC.
+
+**Decision**
+- Автотест резолвит хосты проб через DoH (Cloudflare/Google/AdGuard с bootstrap-IP) один раз на запуск, с откатом на системный DNS; пробы идут через OkHttp HTTP/1.1 с SOCKS5-прокси стратегии и SNI исходного хоста. Результат резолвинга пишется в диагностику событием `probe_dns` без имён хостов.
+- В набор проб YouTube в первые 6 целей добавлены `https://redirector.googlevideo.com/generate_204` и `https://manifest.googlevideo.com/generate_204` (проверено: отвечают 204).
+- `DoHClient` перебирает Cloudflare/Google/AdGuard с bootstrap-IP, для каждого провайдера сначала через локальный SOCKS5, затем напрямую; запоминает последний успешный провайдер и проверяет ID/QR DNS-ответа. Прямой запрос безопасен: пакет приложения исключён из собственного VpnService через `addDisallowedApplication(packageName)`.
+- В `strategies.json` добавлены `direct` (`-R 99`, прокси без модификации пакетов) и стратегии сообщества из hufrea/byedpi#393; генератор `tools/gen_strategies.py` синхронизирован.
+- ROADMAP и документация обновлены: гипотеза о stateful TLS reassembly помечена как неподтверждённая, устаревшие пункты про фильтрацию AAAA и дроп TCP/853 исправлены.
+
+**Consequences**
+- Автотест перестаёт валить все стратегии из-за неработающего системного DNS; при рабочем прямом TLS выбирается `direct`, при блокировке TLS — рабочая desync-стратегия.
+- DoH в VPN-режиме продолжает работать, даже если выбранная стратегия ломает HTTPS к DNS-провайдеру через SOCKS.
+- Работоспособность на реальном ТВ ещё нужно подтвердить физически; Stable-релиз и merge PR требуют явного разрешения пользователя.
+
+**Status:** Accepted for work/diagnostics-hardening; requires TV verification and explicit approval for Stable.

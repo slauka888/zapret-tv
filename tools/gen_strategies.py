@@ -142,6 +142,78 @@ def main():
             "args": "-o1 -a1 -r-5+se",
             "note": "Команда по умолчанию из ByeDPIAndroid",
         },
+        {
+            "id": "direct",
+            "name": "Прямое подключение (без desync)",
+            "args": "-R 99",
+            "note": "Прокси без модификации пакетов. Полезна, если провайдер не режет TLS, а проблема только в DNS или в выбранной стратегии.",
+        },
+        {
+            "id": "comm-393-blues",
+            "name": "Сообщество: YouTube (blues-alex, byedpi#393)",
+            "args": "-o1 -d3 -s8 -s8+s -o30+s -r26+s -T5 -At -X -b 65536",
+            "note": "Рабочая стратегия для googlevideo из hufrea/byedpi#393; -X отключает IPv6, -b увеличивает буфер.",
+        },
+        {
+            "id": "comm-393-glitch",
+            "name": "Сообщество: YouTube (former-glitch, byedpi#393)",
+            "args": "-o1 -r-5+se -a1 -At,r,s -d1 -n google.com -Qr -f-1 -a1",
+            "note": "Из hufrea/byedpi#393.",
+        },
+        {
+            "id": "comm-393-md5",
+            "name": "Сообщество: YouTube (byedpi#393, MD5sig)",
+            "args": "-d1 -d3+s -s6+s -d9+s -s12+s -d15+s -s20+s -d25+s -s30+s -d35+s -r1+s -S -a1 -As -d1 -d3+s -s6+s -d9+s -s12+s -d15+s -s20+s -d25+s -s30+s -d35+s -S -a1",
+            "note": "Из hufrea/byedpi#393; использует -S (TCP MD5sig), поддерживается только на Linux/Android.",
+        },
+        {
+            "id": "comm-yt-vasya",
+            "name": "Сообщество: YouTube (vasya197635-collab, Beeline)",
+            "args": "-s1 -q1 -f-1 -r1+s -d1+s -o1 -s29+s -a1",
+            "note": "Из byedpi#432. Упрощённая версия без Linux-only флагов.",
+        },
+        {
+            "id": "netfix-mobile",
+            "name": "NetFix Mobile: Мобильные операторы (МегаФон, Т2, Билайн)",
+            "args": "-U -d1 -d3+s -s6+s -s9+s -r1+s -t5 -f-1 -n www.google.com -At,r,s",
+            "note": "Из Google AI/NetFix. Отключает QUIC, режет SNI на 3-байтовые фрагменты, кидает фейк с TTL=5.",
+        },
+        {
+            "id": "comm-yt-taforever",
+            "name": "Сообщество: YouTube (TAforever, Ростелеком СПб)",
+            "args": "-Kt,h -n youtube.com -d1 -d3+s -s6+s -d9+s -s12+s -d15+s -s20+s -d25+s -s30+s -d35+s -t15 -b4500 -r1+s -Mh,d -a1",
+            "note": "Из byedpi#432. DNS 1.1.1.1 / 8.8.8.8. Может быть с подвисаниями видео.",
+        },
+        {
+            "id": "comm-yt-deluxe",
+            "name": "Сообщество: YouTube (Deluxe8135, Ростелеком)",
+            "args": "-d1 -d3+s -s6+s -d9+s -s12+s -d15+s -s20+s -d25+s -s30+s -d35+s -r1+s -a1",
+            "note": "Из byedpi#432. DNS 8.8.8.8. Может быть с подвисаниями.",
+        },
+        {
+            "id": "netfix-wired",
+            "name": "NetFix: Проводной ШПД (Ростелеком, МГТС) Stateful DPI",
+            "args": "-U -o1 -d1 -s0+s -d3+s -s6+s -s12+s -t8 -f-1 -n ya.ru -At,r,s",
+            "note": "Из Google AI/NetFix. OOB-байт, глубокая фрагментация SNI, TTL=8.",
+        },
+        {
+            "id": "netfix-safe",
+            "name": "NetFix: Чистый disorder + мелкий split (без фейков)",
+            "args": "-U -a1 -An -d1 -s0+s -d3+s -s6+s -s12+s -s18+s -At,r,s",
+            "note": "Из Google AI/NetFix. Безопасно проходит через строгие NAT мобильных сетей.",
+        },
+        {
+            "id": "comm-yt-serg",
+            "name": "Сообщество: YouTube (serg-razuvaev, Ростелеком)",
+            "args": "-Kt,h -s443+s -d443+s -a1",
+            "note": "Из byedpi#432. DNS 1.1.1.1.",
+        },
+        {
+            "id": "comm-google-fake",
+            "name": "Сообщество: Fake SNI google.com + TTL 5",
+            "args": "-f64+se -t5 -n google.com -a1",
+            "note": "Из byedpi#432 (vasya). Подменяет SNI в фейке на google.com.",
+        },
     ]
     for idx, line in enumerate(raw, 1):
         strategies.append({
@@ -151,7 +223,7 @@ def main():
         })
     doc = {
         "version": 1,
-        "updated": "2026-12-28",
+        "updated": "2027-01-02",
         "sni": "www.google.com",
         "strategies": strategies,
     }

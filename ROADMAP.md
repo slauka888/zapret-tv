@@ -238,19 +238,19 @@ YouTube (Cobalt) уходит в HTTP/3 (UDP 443), где TCP-десинхрон
 - На главном экране отображается чип "ПРОКСИ" и подсказка для SmartTube: `SOCKS5 127.0.0.1:1080`
 - SmartTube настраивается на этот адрес как SOCKS5-прокси (QUIC выключить)
 - Обходит проблему склейки TCP-сегментов (Nagle/TSO/GSO) ядром Android на участке TUN→hev→ByeDPI
-- Google работает через прокси (HTTP 200). YouTube по-прежнему не открывается — provider stateful TLS reassembly блокирует все локальные desync.
+- Google работает через прокси (HTTP 200). YouTube по-прежнему не открывается — на момент проверки 28.12 предполагалось, что provider stateful TLS reassembly блокирует все локальные desync. **Уточнение 02.01.2027:** гипотеза не подтверждена; на пути Ethernet→ISP прямой TLS к YouTube/googlevideo проходит, а UDP:53 недоступен. Автотест до исправления использовал системный DNS и не проверял googlevideo — см. `docs/DECISIONS.md` от 2027-01-02.
 - Файлы: `AppController.startProxy/stopProxy`, `ProxySession`, `DashboardScreen` (индикатор + подсказка SmartTube), `SettingsScreen` (переключатель), `ProxyReceiver` (запуск через adb broadcast)
 
 #### Вариант Б (доработать VpnService цепочку) ✅ ЧАСТИЧНО
 - ✅ Блокировка UDP 443 на уровне TUN с ICMP Port Unreachable (IcmpTunnelProxy)
 - ✅ TLS Record Splitting (`--tlsrec`) в стратегиях
 - ✅ TCP_NODELAY = 1 уже в ByeDPI сокетах (proxy.c:520-525)
-- ✅ Фильтрация AAAA (type 28) и HTTPS/SVCB (type 65) DNS-записей в DoHClient
+- ✅ DoHClient: ответы DoH возвращаются без перезаписи сжатых DNS-записей (AAAA/HTTPS не фильтруются; IPv6 обрабатывается на уровне TUN)
 - ✅ Отключение IPv6-маршрутов в TUN (по умолчанию выключено)
-- ✅ Блокировка IPv6 пакетов в IcmpTunnelProxy (drop при версии IP = 6)
-- ✅ DoH через SOCKS5 прокси (обход блокировки DoH провайдером)
-- ✅ Дроп TCP/853 (DoT) — forcing fallback на UDP:53 → DoH
-- YouTube не открывается — provider stateful TLS reassembly блокирует все 72 стратегии (автотест подтверждён: bestId=null)
+- ✅ Блокировка IPv6 пакетов в IcmpTunnelProxy (ICMPv6 No Route / Port Unreachable)
+- ✅ DoH через SOCKS5 прокси с перебором Cloudflare/Google/AdGuard и прямым fallback (обход блокировки DoH и сломанной стратегии)
+- ✅ TCP/853 (DoT) не дропается, а проксируется через туннель и учитывается в метрике `dotForwarded`
+- YouTube не открывался: автотест использовал системный DNS (не резолвил домены YouTube) и не проверял googlevideo; на 02.01.2027 автотест переведён на DoH и проверку googlevideo, добавлена стратегия `direct`. Результат на реальном ТВ ещё не подтверждён.
 
 #### Вариант В (роутер): Запустить zapret/nfqws на роутере с OpenWrt
 - Работает на уровне netfilter с сырыми пакетами, TTL и контрольными суммами

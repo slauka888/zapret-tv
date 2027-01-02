@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-12-28",
+  "updated": "2027-01-02",
   "sni": "www.google.com",
   "strategies": [
     {
@@ -374,6 +374,30 @@
       "name": "Сообщество: Fake SNI google.com + TTL 5",
       "args": "-f64+se -t5 -n google.com -a1",
       "note": "Из byedpi#432 (vasya). Подменяет SNI в фейке на google.com."
+    },
+    {
+      "id": "direct",
+      "name": "Прямое подключение (без desync)",
+      "args": "-R 99",
+      "note": "Прокси без модификации пакетов. Полезна, если провайдер не режет TLS, а проблема только в DNS или в выбранной стратегии."
+    },
+    {
+      "id": "comm-393-blues",
+      "name": "Сообщество: YouTube (blues-alex, byedpi#393)",
+      "args": "-o1 -d3 -s8 -s8+s -o30+s -r26+s -T5 -At -X -b 65536",
+      "note": "Рабочая стратегия для googlevideo из hufrea/byedpi#393; -X отключает IPv6, -b увеличивает буфер."
+    },
+    {
+      "id": "comm-393-glitch",
+      "name": "Сообщество: YouTube (former-glitch, byedpi#393)",
+      "args": "-o1 -r-5+se -a1 -At,r,s -d1 -n google.com -Qr -f-1 -a1",
+      "note": "Из hufrea/byedpi#393."
+    },
+    {
+      "id": "comm-393-md5",
+      "name": "Сообщество: YouTube (byedpi#393, MD5sig)",
+      "args": "-d1 -d3+s -s6+s -d9+s -s12+s -d15+s -s20+s -d25+s -s30+s -d35+s -r1+s -S -a1 -As -d1 -d3+s -s6+s -d9+s -s12+s -d15+s -s20+s -d25+s -s30+s -d35+s -S -a1",
+      "note": "Из hufrea/byedpi#393; использует -S (TCP MD5sig), поддерживается только на Linux/Android."
     }
   ]
 }

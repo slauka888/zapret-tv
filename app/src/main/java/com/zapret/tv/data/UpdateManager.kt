@@ -352,9 +352,10 @@ class UpdateManager(
         }
 
         val runNumber = (versionCode - 100000).coerceAtLeast(0)
+        val baseVersion = BuildConfig.VERSION_NAME.substringBefore("-dev")
         return ApkInfo(
             versionCode = versionCode,
-            versionName = "1.1.0-dev.$runNumber",
+            versionName = "$baseVersion-dev.$runNumber",
             url = apkUrl,
             notes = release.optString("body"),
             sha256 = sha256

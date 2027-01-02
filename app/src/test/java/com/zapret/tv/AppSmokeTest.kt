@@ -424,10 +424,17 @@ class AppSmokeTest {
         assertTrue(targets.size in 3..12)
         assertEquals("https://www.youtube.com/generate_204", targets.first())
         assertTrue(targets.contains("youtu.be"))
+        assertTrue(
+            "googlevideo target must be probed: $targets",
+            targets.contains("https://redirector.googlevideo.com/generate_204")
+        )
+        assertTrue(targets.contains("https://manifest.googlevideo.com/generate_204"))
 
         // Strategies bundled
         val list = AppController.strategies.strategies
         assertTrue(list.size >= 60)
+        assertTrue("direct strategy bundled", list.any { it.id == "direct" })
+        assertTrue("community googlevideo strategy bundled", list.any { it.id == "comm-393-blues" })
         val args = AppController.strategies.resolveArgs(list[0], 10900)
         assertEquals(listOf("--ip", "127.0.0.1", "--port", "10900"), args.take(4))
         assertTrue(args.size > 4)
