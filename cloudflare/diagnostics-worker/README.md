@@ -1,3 +1,5 @@
+> **Legacy:** начиная с 2026-12-30 Android-приложение отправляет диагностику напрямую через Gmail SMTP и не использует этот Worker, pairing-код или приватный репозиторий `slauka888/zapret-diagnoz`. Код и инструкция сохранены как устаревшая инфраструктура.
+
 # Zapret TV diagnostics Worker
 
 The primary Worker writes reports only to the private repository slauka888/zapret-diagnoz and has no access to the Zapret TV source repository. The Developer APK uses `https://zapret-tv-diagnostics-edge.pages.dev` as its public ingress. Cloudflare Pages Functions forwards requests through a Service Binding to the primary Worker; it has no GitHub token, Durable Object storage, or independent report logic. A second `workers.dev` Worker alias is retained only as an unused fallback.

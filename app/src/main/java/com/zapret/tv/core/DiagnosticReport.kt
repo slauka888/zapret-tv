@@ -17,10 +17,8 @@ import java.util.Locale
  * are intentionally excluded.
  */
 object DiagnosticReport {
-    private const val QR_MAX_UTF8_BYTES = 1450
-
     fun full(context: Context): String {
-        val root = base(context, compact = false)
+        val root = base(context)
         val results = JSONArray()
         AppController.strategies.results.values
             .sortedWith(compareByDescending<com.zapret.tv.data.StrategyResult> { it.updatedAt }.thenByDescending { it.score })
@@ -41,86 +39,7 @@ object DiagnosticReport {
         return root.toString(2)
     }
 
-    fun qrPayload(context: Context): String {
-        val root = base(context, compact = true)
-        val metrics = DiagnosticStore.vpnMetrics(context)
-        val metricKeys = arrayOf(
-            "quic4Blocked", "quic6Blocked", "dnsQueries", "dohSuccess",
-            "dohFailure", "dnsFallback", "ipv6Blocked", "ipv6Forwarded",
-            "packetsForwarded", "dotForwarded", "tunnelExitCode"
-        )
-        val compactMetrics = JSONObject()
-        metricKeys.forEach { key -> if (metrics.has(key)) compactMetrics.put(key, metrics.optLong(key)) }
-        root.put("m", compactMetrics)
-
-        // Keep a small tail of useful probe/tunnel events in the QR payload.
-        // No hostnames, IPs, exception messages or packet data are stored here.
-        val sourceEvents = DiagnosticStore.recentEvents(context, 48)
-        val compactEvents = JSONArray()
-        for (index in sourceEvents.length() - 1 downTo 0) {
-            if (compactEvents.length() >= 6) break
-            val event = sourceEvents.optJSONObject(index) ?: continue
-            val name = event.optString("event")
-            if (!name.startsWith("probe_") &&
-                name !in setOf(
-                    "probe_failure_group", "strategy_result", "autotest_finished",
-                    "packet_pipeline_error", "hev_tunnel_exit", "dns_fallback_error"
-                )
-            ) continue
-            compactEvents.put(JSONObject().apply {
-                put("e", name.take(24))
-                listOf("strategyId", "phase", "code", "exception", "passed", "total", "count", "durationMs")
-                    .forEach { key ->
-                        if (event.has(key)) {
-                            val value = event.opt(key)
-                            put(key.take(12), if (value is String) value.take(20) else value)
-                        }
-                    }
-            })
-        }
-        root.put("events", compactEvents)
-
-        fun encoded(value: JSONObject): String = "ZAPRET-TV-DIAG/1\n" + value.toString()
-        var payload = encoded(root)
-        if (payload.toByteArray(Charsets.UTF_8).size <= QR_MAX_UTF8_BYTES) return payload
-
-        // Shrink optional device and traffic detail but retain the failure signal.
-        root.remove("createdAt")
-        root.remove("traffic")
-        root.remove("services")
-        root.optJSONObject("device")?.apply {
-            remove("manufacturer")
-            remove("model")
-        }
-        root.optJSONObject("state")?.remove("selectedStrategyName")
-        payload = encoded(root)
-        if (payload.toByteArray(Charsets.UTF_8).size <= QR_MAX_UTF8_BYTES) return payload
-
-        // Final fallback: version, runtime flags, summary, compact VPN counters and events.
-        val minimal = JSONObject().apply {
-            put("v", BuildConfig.VERSION_NAME)
-            put("vc", BuildConfig.VERSION_CODE)
-            put("sdk", Build.VERSION.SDK_INT)
-            put("abi", Build.SUPPORTED_ABIS.firstOrNull() ?: "unknown")
-            put("mode", if (AppController.prefs.proxyMode) "proxy" else "vpn")
-            put("quic", AppController.prefs.blockQuic)
-            put("ipv6", AppController.prefs.ipv6)
-            put("strategy", AppController.strategies.selected().id)
-            put("test", AppController.prefs.lastTestSummary.take(140))
-            put("m", compactMetrics)
-            put("events", compactEvents)
-        }
-        payload = encoded(minimal)
-        if (payload.toByteArray(Charsets.UTF_8).size <= QR_MAX_UTF8_BYTES) return payload
-
-        // Extremely defensive fallback for pathological strategy names or event data.
-        compactEvents.put(JSONObject().put("e", "qr_payload_truncated"))
-        minimal.remove("events")
-        minimal.put("events", JSONArray().put(JSONObject().put("e", "qr_payload_truncated")))
-        return encoded(minimal)
-    }
-
-    private fun base(context: Context, compact: Boolean): JSONObject {
+    private fun base(context: Context): JSONObject {
         val prefs = AppController.prefs
         val selected = AppController.strategies.selected()
         val stats = AppController.traffic.stats()

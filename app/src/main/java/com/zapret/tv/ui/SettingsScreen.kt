@@ -201,8 +201,8 @@ class SettingsScreen(activity: MainActivity) : BaseScreen(activity) {
         Log.d("ZapretTV", "SettingsScreen: built SMARTTUBЕ section")
         smartTubeRow = rowCard(
             "SmartTube — YouTube через SOCKS5",
-            lanIpPort(),
-            "Укажите в SmartTube SOCKS5-прокси: " + lanIpPort() + ". Затем нажмите, чтобы запустить SmartTube.",
+            smartTubeProxyAddress(),
+            "Укажите в SmartTube SOCKS5-прокси: " + smartTubeProxyAddress() + ". Затем нажмите, чтобы запустить SmartTube.",
             11.5f
         ) { launchSmartTube() }
         content.addView(smartTubeRow)
@@ -278,7 +278,7 @@ class SettingsScreen(activity: MainActivity) : BaseScreen(activity) {
         about.addView(divider(activity, 10, 8))
         about.addView(text(
             activity,
-            "Приложение не содержит рекламы и не отправляет диагностику автоматически. Отчёт формируется локально и передаётся только после вашего выбора в системном меню «Поделиться». В отчёт не включаются IP-адреса, имя Wi-Fi и содержимое трафика. Соединения проходят через локальный туннель на устройстве.",
+            "Приложение не содержит рекламы и не отправляет диагностику автоматически. В Developer-сборке отчёт отправляется письмом через Gmail только после нажатия «Отправить диагностику»; Stable-сборка отправку не содержит. В отчёт не включаются IP-адреса, имя Wi-Fi и содержимое трафика. Соединения проходят через локальный туннель на устройстве.",
             11f, Pal.DIM
         ).apply { setLineSpacing(0f, 1.18f) })
         content.addView(about)
@@ -486,21 +486,21 @@ class SettingsScreen(activity: MainActivity) : BaseScreen(activity) {
                 activity.runOnUiThread {
                     smartTubeProgress?.setMessage("Получаю ссылку на GitHub…")
                 }
-                val url = AppController.updates.fetchSmartTubeApkUrl()
-                if (url == null || cancelled) {
+                val info = AppController.updates.fetchSmartTubeApkInfo()
+                if (info == null || cancelled) {
                     activity.runOnUiThread {
                         smartTubeProgress?.dismiss()
                         smartTubeProgress = null
-                        Log.d("ZapretTV", "SmartTube: fetch URL returned null")
+                        Log.d("ZapretTV", "SmartTube: fetch info returned null")
                         AppController.toast("Не удалось получить ссылку со SmartTube. Проверьте интернет и попробуйте снова.")
                     }
                     return@Thread
                 }
-                Log.d("ZapretTV", "SmartTube: URL=$url")
+                Log.d("ZapretTV", "SmartTube: asset=${info.name}")
                 activity.runOnUiThread {
                     smartTubeProgress?.setMessage("Скачиваю SmartTube APK…")
                 }
-                val file = AppController.updates.downloadSmartTubeApk(url, cancelled = { cancelled }) { pct, msg ->
+                val file = AppController.updates.downloadSmartTubeApk(info, cancelled = { cancelled }) { pct, msg ->
                     activity.runOnUiThread {
                         if (pct >= 0) {
                             smartTubeProgress?.setProgress(pct)
@@ -645,11 +645,22 @@ class SettingsScreen(activity: MainActivity) : BaseScreen(activity) {
         proxyValue.setTextColor(if (p.proxyMode || p.proxyOnly) Pal.ACCENT else Pal.MUTED)
 
         val smtInstalled = activity.packageManager.getLaunchIntentForPackage("com.teamsmart.videomanager.tv") != null
-        smartTubeValue.text = if (smtInstalled) "Установлен • ${lanIpPort()}" else "Не установлен • ${lanIpPort()}"
+        val smartTubeAddress = smartTubeProxyAddress()
+        smartTubeValue.text = if (smtInstalled) "Установлен • $smartTubeAddress" else "Не установлен • $smartTubeAddress"
         smartTubeValue.setTextColor(if (smtInstalled) Pal.ACCENT else Pal.MUTED)
 
         quicValue.text = if (p.blockQuic) "ВКЛ" else "ВЫКЛ"
         quicValue.setTextColor(if (p.blockQuic) Pal.ACCENT else Pal.MUTED)
+    }
+
+    /** SmartTube работает на этом же ТВ, поэтому loopback доступен во всех режимах прокси. */
+    private fun smartTubeProxyAddress(): String {
+        val port = if (AppController.prefs.proxyMode) {
+            AppController.prefs.proxyPort
+        } else {
+            ZapretVpnService.PROXY_PORT
+        }
+        return "127.0.0.1:$port"
     }
 
     /** Локальный LAN-IP + порт прокси для отображения в настройках. */

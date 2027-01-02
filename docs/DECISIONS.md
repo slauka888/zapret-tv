@@ -232,3 +232,36 @@ Google Sign-In/OAuth requires OAuth client setup and an interactive token lifecy
 
 
 **Stable isolation addendum (2026-12-30):** The Gmail sender and configuration dialog are compiled only from the Android debug source set; JavaMail is a debugImplementation dependency. Stable release has a no-op UI stub, so it does not package the mail library or sender implementation.
+
+
+## 2027-01-02 — SmartTube на том же ТВ использует loopback-адрес SOCKS5
+
+**Context**
+В настройках для SmartTube показывался LAN-IP телевизора. В режимах VPN и локального прокси ByeDPI слушает только `127.0.0.1`, поэтому LAN-адрес мог не работать. SmartTube запускается на том же телевизоре, где работает Zapret TV.
+
+**Decision**
+- Для SmartTube всегда показывать `127.0.0.1:<port>`: в режиме локального прокси используется `Prefs.proxyPort`, иначе `ZapretVpnService.PROXY_PORT`.
+- LAN-IP оставить только для отображения режима `proxyOnly`, где прокси слушает `0.0.0.0`.
+
+**Consequences**
+- Подсказка в «Настройках» и на главном экране совпадает.
+- При смене порта прокси в настройках адрес для SmartTube обновляется автоматически.
+
+**Status:** Accepted.
+
+
+## 2027-01-02 — Проверка SmartTube APK по SHA-256 из GitHub Releases API
+
+**Context**
+GitHub Releases API отдаёт поле `digest` (SHA-256) для ассетов релиза. Прежний загрузчик проверял только ZIP-заголовок и выбирал ассет по устаревшему `Build.CPU_ABI`.
+
+**Decision**
+- Выбирать ассет по `Build.SUPPORTED_ABIS`, при отсутствии совпадения — universal APK.
+- Требовать корректный `sha256:` digest из метаданных релиза и сверять с ним скачанный файл потоковым SHA-256 до установки.
+- При несовпадении digest временный файл удаляется и установка не предлагается.
+
+**Consequences**
+- Загрузка без валидного digest из API отклоняется.
+- Хеш считается потоково (буфер 64 КБ), без чтения APK целиком в память.
+
+**Status:** Accepted.

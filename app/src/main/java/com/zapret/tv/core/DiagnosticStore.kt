@@ -7,7 +7,7 @@ import java.io.File
 import java.io.RandomAccessFile
 
 /**
- * Small privacy-safe diagnostic journal shared by the UI and the :vpn process.
+ * Small privacy-safe diagnostic journal shared by the app UI and VPN service.
  * Only explicitly allow-listed values are persisted; host names, IP addresses,
  * SSIDs, packet contents and credentials are never accepted as event fields.
  */
