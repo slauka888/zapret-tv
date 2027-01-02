@@ -1,14 +1,22 @@
 package com.zapret.tv.services
 
+import android.content.Context
 import android.os.ParcelFileDescriptor
+import android.os.SystemClock
 import android.system.Os
 import android.system.OsConstants
 import android.util.Log
+import com.zapret.tv.core.DiagnosticStore
 import com.zapret.tv.core.NativeEngine
 import java.io.FileDescriptor
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.nio.ByteBuffer
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Проксирует IP-пакеты между TUN-интерфейсом и hev-socks5-tunnel через AF_UNIX SOCK_DGRAM socket pair.
@@ -18,8 +26,11 @@ import java.nio.ByteBuffer
  * Использует Os.socketpair(AF_UNIX, SOCK_DGRAM, 0) для сохранения границ IP-пакетов.
  */
 class IcmpTunnelProxy(
+    private val context: Context,
     private val tunPfd: ParcelFileDescriptor,
     private val config: String,
+    private val ipv6Enabled: Boolean,
+    private val blockQuic: Boolean,
     private val onExit: (Int) -> Unit
 ) {
     companion object {
@@ -35,6 +46,22 @@ class IcmpTunnelProxy(
     private var running = true
 
     private val dohClient = DoHClient(socksProxyPort = 1080)
+    private val dnsExecutor = ThreadPoolExecutor(
+        2, 2, 0L, TimeUnit.MILLISECONDS, ArrayBlockingQueue<Runnable>(32),
+        { task -> Thread(task, "zapret-doh").apply { isDaemon = true } },
+        ThreadPoolExecutor.AbortPolicy()
+    )
+    private val quic4Blocked = AtomicLong()
+    private val quic6Blocked = AtomicLong()
+    private val dnsQueries = AtomicLong()
+    private val dohSuccess = AtomicLong()
+    private val dohFailure = AtomicLong()
+    private val dnsFallback = AtomicLong()
+    private val ipv6Blocked = AtomicLong()
+    private val ipv6Forwarded = AtomicLong()
+    private val packetsForwarded = AtomicLong()
+    private val dotForwarded = AtomicLong()
+    @Volatile private var lastMetricsFlush = 0L
 
     private var hevThreadRef: Thread? = null
 
@@ -46,6 +73,7 @@ class IcmpTunnelProxy(
     private var hevExitCode: Int? = null
 
     fun start(): Int {
+        DiagnosticStore.record(context, "vpn", "packet_pipeline_start", mapOf("phase" to "start", "enabled" to "true"))
         val fd0 = FileDescriptor()
         val fd1 = FileDescriptor()
         Os.socketpair(OsConstants.AF_UNIX, OsConstants.SOCK_DGRAM, 0, fd0, fd1)
@@ -72,12 +100,17 @@ class IcmpTunnelProxy(
         val hevFdInt = hs.detachFd()
         val hevThread = Thread({
             val rc = try {
-                NativeEngine.nativeStartTunnelWithQuicBlock(config, hevFdInt, 1) // blockQuic=1
+                // QUIC filtering is performed once, in this Kotlin TUN pump. Do not
+                // nest the native SOCK_STREAM blocker around this SOCK_DGRAM packet pipe:
+                // SOCK_STREAM destroys packet boundaries.
+                NativeEngine.nativeStartTunnel(config, hevFdInt)
             } catch (t: Throwable) {
                 Log.e(TAG, "hev tunnel crashed", t)
                 -99
             }
             hevExitCode = rc
+            flushMetrics(force = true)
+            DiagnosticStore.record(context, "vpn", "hev_tunnel_exit", mapOf("code" to rc.toString()))
             onExit(rc)
         }, "icmp-hev-tunnel").apply { isDaemon = true }
         hevThread.start()
@@ -104,71 +137,118 @@ class IcmpTunnelProxy(
                 val len = try { tunIn.read(buf) } catch (e: Exception) { break }
                 if (len <= 0) continue
 
-                // Проверяем IPv4 UDP
-                if (len >= 28 && (buf[0].toInt() ushr 4) == 4) {
+                val ipVersion = (buf[0].toInt() ushr 4) and 0x0F
+
+                // IPv6 is always routed into TUN. If disabled, return ICMPv6
+                // No Route so apps can fall back to IPv4. If enabled, only
+                // QUIC is rejected and other IPv6 packets use the SOCKS tunnel.
+                if (ipVersion == 6 && len >= 40) {
+                    if (!ipv6Enabled) {
+                        ipv6Blocked.incrementAndGet()
+                        Ipv6IcmpInterceptor.sendUnreachable(buf, len, tunOut, code = 0)
+                        flushMetrics()
+                        continue
+                    }
+                    if (blockQuic && Ipv6IcmpInterceptor.udpDestinationPort(buf, len) == 443) {
+                        quic6Blocked.incrementAndGet()
+                        Ipv6IcmpInterceptor.sendUnreachable(buf, len, tunOut, code = 4)
+                        flushMetrics()
+                        continue
+                    }
+                    ipv6Forwarded.incrementAndGet()
+                }
+
+                // IPv4 packet inspection.
+                if (ipVersion == 4 && len >= 20) {
                     val ihl = (buf[0].toInt() and 0x0F) * 4
-                    if (ihl >= 20 && len >= ihl + 8) {
+                    if (ihl >= 20 && len >= ihl) {
                         val protocol = buf[9].toInt() and 0xFF
-                        if (protocol == 17) { // UDP
-                            val dstPort = ((buf[ihl + 2].toInt() and 0xFF) shl 8) or (buf[ihl + 3].toInt() and 0xFF)
-                            val dnsPayloadOffset = ihl + 8
-                            val dnsPayloadLen = len - dnsPayloadOffset
+                        if (protocol == 17 && len >= ihl + 8) { // UDP
+                            val dstPort = ((buf[ihl + 2].toInt() and 0xFF) shl 8) or
+                                (buf[ihl + 3].toInt() and 0xFF)
+                            val fragmentField = ((buf[6].toInt() and 0xFF) shl 8) or
+                                (buf[7].toInt() and 0xFF)
+                            val firstFragment = (fragmentField and 0x1FFF) == 0
 
-                            // DNS (UDP:53) -> DoH
-                            if (dstPort == 53 && dnsPayloadLen > 0) {
-                                Log.d(TAG, "Intercepted DNS query ($dnsPayloadLen bytes) -> DoH")
-                                val dnsQuery = ByteArray(dnsPayloadLen)
-                                System.arraycopy(buf, dnsPayloadOffset, dnsQuery, 0, dnsPayloadLen)
-                                val dnsResponse = dohClient.resolve(dnsQuery)
-                                if (dnsResponse != null) {
-                                    val reply = buildDnsReplyPacket(buf, len, ihl, dnsResponse)
-                                    if (reply != null) {
-                                        synchronized(tunOut) {
-                                            tunOut.write(reply)
+                            // DNS (UDP:53) -> DoH. If DoH fails, forward the
+                            // original packet through hev instead of black-holing DNS.
+                            if (dstPort == 53 && firstFragment) {
+                                dnsQueries.incrementAndGet()
+                                val originalPacket = buf.copyOf(len)
+                                try {
+                                    // DoH runs off the TUN pump so a slow DNS resolver
+                                    // cannot pause forwarding of unrelated TCP/UDP packets.
+                                    dnsExecutor.execute {
+                                        var delivered = false
+                                        val dnsPayloadOffset = ihl + 8
+                                        val dnsPayloadLen = originalPacket.size - dnsPayloadOffset
+                                        if (dnsPayloadLen >= 12 && running) {
+                                            try {
+                                                val dnsQuery = originalPacket.copyOfRange(dnsPayloadOffset, originalPacket.size)
+                                                val dnsResponse = dohClient.resolve(dnsQuery)
+                                                if (dnsResponse != null && running) {
+                                                    val reply = buildDnsReplyPacket(originalPacket, originalPacket.size, ihl, dnsResponse)
+                                                    if (reply != null) {
+                                                        synchronized(tunOut) {
+                                                            tunOut.write(reply)
+                                                            tunOut.flush()
+                                                        }
+                                                        dohSuccess.incrementAndGet()
+                                                        delivered = true
+                                                    }
+                                                }
+                                            } catch (t: Throwable) {
+                                                Log.w(TAG, "DoH query failed; falling back to UDP DNS (${t.javaClass.simpleName})")
+                                            }
                                         }
+                                        if (!delivered && running) {
+                                            dohFailure.incrementAndGet()
+                                            dnsFallback.incrementAndGet()
+                                            try {
+                                                synchronized(hevOut) { hevOut.write(originalPacket) }
+                                            } catch (t: Throwable) {
+                                                DiagnosticStore.record(context, "vpn", "dns_fallback_error", mapOf("exception" to t.javaClass.simpleName))
+                                            }
+                                        }
+                                        flushMetrics()
                                     }
+                                } catch (_: RejectedExecutionException) {
+                                    dohFailure.incrementAndGet()
+                                    dnsFallback.incrementAndGet()
+                                    try {
+                                        synchronized(hevOut) { hevOut.write(originalPacket) }
+                                    } catch (_: Exception) {}
                                 }
-                                continue // Не пропускаем DNS в hev
+                                flushMetrics()
+                                continue
                             }
 
-                            // QUIC (UDP:443) -> ICMP Port Unreachable
-                            if (dstPort == 443) {
-                                val icmpReply = QuicIcmpInterceptor.intercept(buf, len, tunOut)
-                                if (!icmpReply) {
-                                    // Fallback: просто не пропускаем
-                                }
+                            // QUIC (UDP:443) -> ICMP Port Unreachable.
+                            if (blockQuic && dstPort == 443) {
+                                QuicIcmpInterceptor.intercept(buf, len, tunOut)
+                                quic4Blocked.incrementAndGet()
+                                flushMetrics()
                                 continue
                             }
                         }
-                    }
-                }
 
-                // TCP/853 (DoT - Private DNS) -> drop to force fallback to UDP:53
-                if (len >= 20 && (buf[0].toInt() ushr 4) == 4) {
-                    val ihl2 = (buf[0].toInt() and 0x0F) * 4
-                    if (ihl2 >= 20 && len >= ihl2) {
-                        val protocol2 = buf[9].toInt() and 0xFF
-                        if (protocol2 == 6) { // TCP
-                            val dstPort2 = ((buf[ihl2 + 2].toInt() and 0xFF) shl 8) or (buf[ihl2 + 3].toInt() and 0xFF)
-                            if (dstPort2 == 853) {
-                                // Drop DoT packet - force system to fall back to UDP:53
-                                Log.d(TAG, "Dropped DoT packet (TCP/853) to force UDP:53 fallback")
-                                continue
-                            }
+                        // Do not silently discard Private DNS over TLS. Forward
+                        // TCP/853 through the same local tunnel and record it.
+                        if (protocol == 6 && len >= ihl + 4) {
+                            val dstPort = ((buf[ihl + 2].toInt() and 0xFF) shl 8) or
+                                (buf[ihl + 3].toInt() and 0xFF)
+                            if (dstPort == 853) dotForwarded.incrementAndGet()
                         }
                     }
-                }
-
-                // IPv6 -> drop (предотвращает обход TUN по IPv6, где DPI работает иначе)
-                if (len >= 40 && (buf[0].toInt() ushr 4) == 6) {
-                    Log.d(TAG, "Dropped IPv6 packet (len=$len) - forces IPv4-only traffic")
-                    continue
                 }
 
                 // Все остальные пакеты -> hev
                 try {
-                    hevOut.write(buf, 0, len)
+                    synchronized(hevOut) { hevOut.write(buf, 0, len) }
+                    packetsForwarded.incrementAndGet()
+                    flushMetrics()
                 } catch (e: Exception) {
+                    DiagnosticStore.record(context, "vpn", "tun_forward_error", mapOf("exception" to e.javaClass.simpleName))
                     break
                 }
             }
@@ -258,8 +338,30 @@ class IcmpTunnelProxy(
         return (sum.inv() and 0xFFFF).toInt()
     }
 
+    private fun flushMetrics(force: Boolean = false) {
+        val now = SystemClock.elapsedRealtime()
+        if (!force && now - lastMetricsFlush < 5000L) return
+        lastMetricsFlush = now
+        DiagnosticStore.saveVpnMetrics(context, mapOf(
+            "quic4Blocked" to quic4Blocked.get(),
+            "quic6Blocked" to quic6Blocked.get(),
+            "dnsQueries" to dnsQueries.get(),
+            "dohSuccess" to dohSuccess.get(),
+            "dohFailure" to dohFailure.get(),
+            "dnsFallback" to dnsFallback.get(),
+            "ipv6Blocked" to ipv6Blocked.get(),
+            "ipv6Forwarded" to ipv6Forwarded.get(),
+            "packetsForwarded" to packetsForwarded.get(),
+            "dotForwarded" to dotForwarded.get(),
+            "tunnelExitCode" to (hevExitCode ?: -1).toLong()
+        ))
+    }
+
     fun stop() {
         running = false
+        dnsExecutor.shutdownNow()
+        flushMetrics(force = true)
+        DiagnosticStore.record(context, "vpn", "packet_pipeline_stop", mapOf("phase" to "stop"))
         tunToHevThread?.interrupt()
         hevToTunThread?.interrupt()
         try { kotlinSidePfd?.close() } catch (_: Throwable) {}

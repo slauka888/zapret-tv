@@ -1,14 +1,18 @@
 package com.zapret.tv.data
 
 import android.content.Context
+import android.os.Build
 import android.util.Log
 import com.zapret.tv.BuildConfig
+import org.json.JSONArray
 import org.json.JSONObject
+import org.json.JSONTokener
 import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.InetSocketAddress
 import java.net.Proxy
+import java.net.Socket
 import java.net.URL
 import java.security.MessageDigest
 
@@ -18,6 +22,12 @@ data class ApkInfo(
     val url: String,
     val notes: String,
     val sha256: String = ""
+)
+
+data class SmartTubeApkInfo(
+    val name: String,
+    val url: String,
+    val sha256: String
 )
 
 data class UpdateReport(
@@ -93,11 +103,14 @@ class UpdateManager(
     val apkFile: File get() = File(updatesDir, "update.apk")
     val smartTubeApkFile: File get() = File(updatesDir, "smarttube.apk")
 
-    /** SOCKS5-прокси ByeDPI (Вариант А), если режим прокси включён. Иначе NO_PROXY. */
+    /** SOCKS5-прокси ByeDPI (Вариант А), если режим прокси включён и прокси отвечает. Иначе NO_PROXY. */
     private fun socketProxy(): Proxy {
-        return if (prefs.proxyMode) {
-            Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", prefs.proxyPort))
-        } else {
+        if (!prefs.proxyMode) return Proxy.NO_PROXY
+        val address = InetSocketAddress("127.0.0.1", prefs.proxyPort)
+        return try {
+            Socket().use { it.connect(address, 200) }
+            Proxy(Proxy.Type.SOCKS, address)
+        } catch (_: Exception) {
             Proxy.NO_PROXY
         }
     }
@@ -161,9 +174,30 @@ class UpdateManager(
     private fun normalizeSha256(v: String): String =
         v.trim().removePrefix("sha256:").removePrefix("SHA256:").lowercase()
 
-    private fun sha256Hex(file: File): String =
-        MessageDigest.getInstance("SHA-256").digest(file.readBytes())
-            .joinToString("") { "%02x".format(it) }
+    /** Read the installed manifest versionCode, including debug output overrides. */
+    private fun installedVersionCode(): Int = try {
+        val packageInfo = context.packageManager.getPackageInfo(context.packageName, 0)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            packageInfo.longVersionCode.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+        } else {
+            packageInfo.versionCode
+        }
+    } catch (_: Exception) {
+        BuildConfig.VERSION_CODE
+    }
+
+    private fun sha256Hex(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                digest.update(buffer, 0, count)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
 
     /** Perform a full content update check. Blocking; call from a worker thread. */
     fun checkAll(checkApk: Boolean = true): UpdateReport {
@@ -270,6 +304,64 @@ class UpdateManager(
         return report
     }
 
+    /**
+     * Developer channel: select the newest published prerelease tagged dev-<versionCode>.
+     * GitHub calculates the release-asset SHA-256; only a matching APK asset is accepted.
+     */
+    private fun parseDeveloperReleaseList(releases: JSONArray): ApkInfo? {
+        val candidates = (0 until releases.length()).mapNotNull { index ->
+            releases.optJSONObject(index)
+        }.filter { release ->
+            release.optBoolean("prerelease") &&
+                !release.optBoolean("draft") &&
+                release.optString("tag_name").startsWith("dev-")
+        }.sortedByDescending { release ->
+            release.optString("published_at").ifBlank { release.optString("created_at") }
+        }
+
+        val release = candidates.firstOrNull()
+        if (release == null) {
+            apkMessage = "Пока нет опубликованных Developer-сборок"
+            return null
+        }
+
+        val versionCode = release.optString("tag_name").removePrefix("dev-").toIntOrNull()
+        if (versionCode == null || versionCode <= 0) {
+            apkMessage = "Некорректный номер Developer-сборки"
+            return null
+        }
+
+        val assets = release.optJSONArray("assets") ?: JSONArray()
+        var apkUrl = ""
+        var sha256 = ""
+        for (index in 0 until assets.length()) {
+            val asset = assets.optJSONObject(index) ?: continue
+            if (asset.optString("name") == "zapret-tv-developer.apk") {
+                apkUrl = asset.optString("browser_download_url").trim()
+                sha256 = normalizeSha256(asset.optString("digest"))
+                break
+            }
+        }
+        if (!apkUrl.startsWith("https://", ignoreCase = true)) {
+            apkMessage = "В Developer-релизе нет APK"
+            return null
+        }
+        if (!sha256.matches(Regex("[0-9a-f]{64}"))) {
+            apkMessage = "GitHub ещё не предоставил SHA-256 Developer APK"
+            return null
+        }
+
+        val runNumber = (versionCode - 100000).coerceAtLeast(0)
+        val baseVersion = BuildConfig.VERSION_NAME.substringBefore("-dev")
+        return ApkInfo(
+            versionCode = versionCode,
+            versionName = "$baseVersion-dev.$runNumber",
+            url = apkUrl,
+            notes = release.optString("body"),
+            sha256 = sha256
+        )
+    }
+
     /** Fetch and parse the configured APK manifest; sets apkInfo if newer. */
     fun checkApkManifest(): ApkInfo? {
         val url = prefs.apkManifestUrl.trim()
@@ -286,8 +378,13 @@ class UpdateManager(
             return null
         }
         return try {
-            val root = JSONObject(String(bytes, Charsets.UTF_8))
-            val info = if (root.has("apkUrl")) {
+            val payload = String(bytes, Charsets.UTF_8)
+            val parsed = JSONTokener(payload).nextValue()
+            val info = if (parsed is JSONArray) {
+                parseDeveloperReleaseList(parsed)
+            } else {
+                val root = parsed as? JSONObject ?: throw IllegalArgumentException("Неверный формат манифеста")
+                if (root.has("apkUrl")) {
                 ApkInfo(
                     versionCode = root.optInt("versionCode", 0),
                     versionName = root.optString("versionName").trim().ifEmpty { root.optString("version") },
@@ -321,6 +418,12 @@ class UpdateManager(
                     sha256 = normalizeSha256(root.optString("sha256")).ifEmpty { apkSha256 }
                 )
             }
+            }
+            if (info == null) {
+                apkInfo = null
+                if (apkMessage.isBlank()) apkMessage = "В канале нет доступной сборки"
+                return null
+            }
             when {
                 info.url.isBlank() -> {
                     apkInfo = null
@@ -338,7 +441,7 @@ class UpdateManager(
                     null
                 }
                 else -> {
-                    val newer = if (info.versionCode > 0) info.versionCode > BuildConfig.VERSION_CODE
+                    val newer = if (info.versionCode > 0) info.versionCode > installedVersionCode()
                     else isNewerVersion(info.versionName, BuildConfig.VERSION_NAME)
                     if (newer) {
                         apkInfo = info
@@ -464,19 +567,12 @@ class UpdateManager(
         downloadError = null
     }
 
-    /**
-     * Download SmartTube APK from a direct URL (GitHub latest-release asset).
-     * No SHA check: GitHub does not publish asset hashes. Validates the ZIP
-     * header so a truncated/error page is not offered for installation.
-     * Call from a worker thread. Returns the target file on success, null on failure.
-     */
-    /** Fetch the latest SmartTube APK download URL from GitHub Releases API.
-     * Selects the asset matching the device CPU ABI (armeabi-v7a, arm64-v8a, x86_64). */
-    fun fetchSmartTubeApkUrl(): String? {
-        val deviceAbi = android.os.Build.CPU_ABI
-        Log.d("ZapretTV", "fetchSmartTubeApkUrl: device ABI=$deviceAbi")
+    /** Fetch the latest SmartTube release asset matching the device ABI and GitHub SHA-256 digest. */
+    fun fetchSmartTubeApkInfo(): SmartTubeApkInfo? {
+        var conn: HttpURLConnection? = null
         return try {
-            val conn = URL("https://api.github.com/repos/yuliskov/SmartTube/releases/latest").openConnection(socketProxy()) as HttpURLConnection
+            conn = URL("https://api.github.com/repos/yuliskov/SmartTube/releases/latest")
+                .openConnection(socketProxy()) as HttpURLConnection
             conn.requestMethod = "GET"
             conn.connectTimeout = 15000
             conn.readTimeout = 15000
@@ -484,41 +580,54 @@ class UpdateManager(
             conn.setRequestProperty("Accept", "application/vnd.github+json")
             conn.setRequestProperty("User-Agent", "ZapretTV/" + BuildConfig.VERSION_NAME)
             if (conn.responseCode !in 200..299) return null
-            val bytes = conn.inputStream.readBytes()
-            val root = JSONObject(String(bytes, Charsets.UTF_8))
+            val root = JSONObject(String(conn.inputStream.use { it.readBytes() }, Charsets.UTF_8))
             val assets = root.optJSONArray("assets") ?: return null
-            // First pass: find asset matching device ABI
-            var fallbackUrl: String? = null
-            var universalUrl: String? = null
-            for (i in 0 until assets.length()) {
-                val a = assets.optJSONObject(i) ?: continue
-                val name = a.optString("name")
-                if (!name.endsWith(".apk", ignoreCase = true)) continue
-                if (fallbackUrl == null) fallbackUrl = a.optString("browser_download_url")
-                if (name.contains("universal", ignoreCase = true)) {
-                    universalUrl = a.optString("browser_download_url")
-                }
-                if (name.contains(deviceAbi, ignoreCase = true)) {
-                    Log.d("ZapretTV", "fetchSmartTubeApkUrl: matched ABI $deviceAbi -> $name")
-                    return a.optString("browser_download_url")
+            val apkAssets = (0 until assets.length()).mapNotNull { index ->
+                assets.optJSONObject(index)?.takeIf {
+                    it.optString("name").endsWith(".apk", ignoreCase = true)
                 }
             }
-            // Fallback: universal APK (works on any ABI), then first .apk
-            if (universalUrl != null) {
-                Log.w("ZapretTV", "fetchSmartTubeApkUrl: no ABI match for $deviceAbi, using universal APK")
-                return universalUrl
+
+            var selected: JSONObject? = null
+            for (abi in Build.SUPPORTED_ABIS) {
+                selected = apkAssets.firstOrNull {
+                    it.optString("name").contains(abi, ignoreCase = true)
+                }
+                if (selected != null) break
             }
-            if (fallbackUrl != null) {
-                Log.w("ZapretTV", "fetchSmartTubeApkUrl: no ABI match for $deviceAbi, using fallback: $fallbackUrl")
-                return fallbackUrl
+            if (selected == null) {
+                selected = apkAssets.firstOrNull {
+                    it.optString("name").contains("universal", ignoreCase = true)
+                }
             }
-            null
+            val asset = selected ?: return null
+            val name = asset.optString("name").trim()
+            val url = asset.optString("browser_download_url").trim()
+            val digest = normalizeSha256(asset.optString("digest"))
+            if (!url.startsWith("https://", ignoreCase = true)) return null
+            if (!digest.matches(Regex("[0-9a-f]{64}"))) {
+                Log.e("ZapretTV", "SmartTube asset has no valid SHA-256 digest: $name")
+                return null
+            }
+            Log.d("ZapretTV", "SmartTube asset selected: $name")
+            SmartTubeApkInfo(name = name, url = url, sha256 = digest)
         } catch (e: Exception) {
+            Log.e("ZapretTV", "Unable to read SmartTube release metadata", e)
             null
+        } finally {
+            try { conn?.disconnect() } catch (_: Exception) {}
         }
     }
 
-    fun downloadSmartTubeApk(url: String, cancelled: () -> Boolean = { false }, onProgress: ((Int, String) -> Unit)? = null): File? {
+    /**
+     * Download a SmartTube release asset and verify the GitHub SHA-256 digest.
+     * Call from a worker thread. Returns the target file on success, null on failure.
+     */
+    fun downloadSmartTubeApk(
+        info: SmartTubeApkInfo,
+        cancelled: () -> Boolean = { false },
+        onProgress: ((Int, String) -> Unit)? = null
+    ): File? {
         if (downloading) return null
         downloading = true
         downloadProgress = 0
@@ -529,12 +638,18 @@ class UpdateManager(
         var conn: HttpURLConnection? = null
         try {
             ensureDirs()
-            if (!url.startsWith("https://", ignoreCase = true)) throw IllegalStateException("Поддерживается только HTTPS")
+            if (!info.url.startsWith("https://", ignoreCase = true)) {
+                throw IllegalStateException("Поддерживается только HTTPS")
+            }
+            val expectedSha = normalizeSha256(info.sha256)
+            if (!expectedSha.matches(Regex("[0-9a-f]{64}"))) {
+                throw IllegalStateException("Нет корректного SHA-256 для SmartTube")
+            }
             if (part.exists()) part.delete()
             if (target.exists()) target.delete()
             // SmartTube APK download does NOT need ByeDPI desync — it's just a file download.
             // ByeDPI TLS desync would break the HTTPS handshake to GitHub assets.
-            conn = URL(url).openConnection(Proxy.NO_PROXY) as HttpURLConnection
+            conn = URL(info.url).openConnection(Proxy.NO_PROXY) as HttpURLConnection
             conn.requestMethod = "GET"
             conn.connectTimeout = 15000
             conn.readTimeout = 25000
@@ -584,13 +699,17 @@ class UpdateManager(
                 throw IllegalStateException("Файл не является APK")
             }
             if (part.length() < 100 * 1024) throw IllegalStateException("APK слишком маленький")
+            val actualSha = sha256Hex(part)
+            if (actualSha != expectedSha) {
+                throw IllegalStateException("SHA-256 SmartTube не совпадает с GitHub digest")
+            }
             if (target.exists()) target.delete()
             if (!part.renameTo(target)) {
                 part.copyTo(target, overwrite = true)
                 part.delete()
             }
             downloadProgress = 100
-            downloadMessage = "SmartTube APK готов к установке"
+            downloadMessage = "SmartTube APK проверен по SHA-256 и готов к установке"
             onProgress?.invoke(100, downloadMessage)
             return target
         } catch (t: Throwable) {

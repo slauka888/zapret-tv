@@ -18,6 +18,7 @@ import android.util.Log
 import com.zapret.tv.MainActivity
 import com.zapret.tv.R
 import com.zapret.tv.core.AppController
+import com.zapret.tv.core.DiagnosticStore
 import com.zapret.tv.core.NativeEngine
 import com.zapret.tv.core.ProxySession
 import java.util.concurrent.Executors
@@ -211,6 +212,7 @@ class ZapretVpnService : VpnService() {
 
     private fun doStart() {
         Log.d(TAG, "doStart() entered. proxyOnly=${AppController.prefs.proxyOnly} blockQuic=${AppController.prefs.blockQuic}")
+        DiagnosticStore.record(this, "vpn", "start_requested", mapOf("phase" to "start"))
         try {
             if (isStopRequested()) throw StartAbort(null)
             val strategy = AppController.strategies.selected()
@@ -225,6 +227,7 @@ class ZapretVpnService : VpnService() {
             session.start()
             val ready = session.awaitReady(PROXY_PORT, 5500L, cancelled = { isStopRequested() })
             Log.d(TAG, "Proxy ready=$ready")
+            DiagnosticStore.record(this, "vpn", "byedpi_proxy_ready", mapOf("status" to ready.toString()))
             if (!ready) {
                 if (isStopRequested()) throw StartAbort(null)
                 throw StartAbort("Прокси ByeDPI не запустился. Проверьте выбранную стратегию")
@@ -237,27 +240,31 @@ class ZapretVpnService : VpnService() {
                 val tunFd = buildVpnInterface()
                 synchronized(lock) { tun = tunFd }
                 Log.d(TAG, "TUN interface created, fd=${tunFd.fd}")
+                DiagnosticStore.record(this, "vpn", "tun_established", mapOf("phase" to "ready"))
 
                 tunnelExit = null
-                val useIcmp = AppController.prefs.blockQuic
+                val blockQuic = AppController.prefs.blockQuic
+                val ipv6Enabled = AppController.prefs.ipv6
                 val tt = Thread({
-                    val rc = if (useIcmp) {
-                        Log.d(TAG, "Starting IcmpTunnelProxy (ICMP+DoH)...")
-                        val proxy = IcmpTunnelProxy(tunFd, NativeEngine.tunnelConfig(PROXY_PORT)) { code -> tunnelExit = code }
+                    val rc = try {
+                        Log.d(TAG, "Starting packet-preserving TUN pump (QUIC=$blockQuic IPv6=$ipv6Enabled)...")
+                        val proxy = IcmpTunnelProxy(
+                            this,
+                            tunFd,
+                            NativeEngine.tunnelConfig(PROXY_PORT),
+                            ipv6Enabled = ipv6Enabled,
+                            blockQuic = blockQuic
+                        ) { code -> tunnelExit = code }
                         synchronized(lock) { icmpProxy = proxy }
                         proxy.start()
                         proxy.awaitExit()
                         tunnelExit ?: -99
-                    } else {
-                        Log.d(TAG, "Starting hev tunnel (blockQuic=0)...")
-                        try {
-                            NativeEngine.nativeStartTunnelWithQuicBlock(NativeEngine.tunnelConfig(PROXY_PORT), tunFd.fd, 0)
-                        } catch (t: Throwable) {
-                            Log.e(TAG, "hev tunnel crashed", t)
-                            -99
-                        }
+                    } catch (t: Throwable) {
+                        Log.e(TAG, "TUN packet pipeline crashed", t)
+                        DiagnosticStore.record(this, "vpn", "packet_pipeline_error", mapOf("exception" to t.javaClass.simpleName))
+                        -99
                     }
-                    Log.d(TAG, "hev tunnel exited with code $rc")
+                    Log.d(TAG, "TUN packet pipeline exited with code $rc")
                     tunnelExit = rc
                     onTunnelThreadExited(rc)
                 }, "zapret-tunnel")
@@ -278,12 +285,18 @@ class ZapretVpnService : VpnService() {
                 startAfterStop = false
             }
             AppController.onVpnRunning()
+            DiagnosticStore.record(this, "vpn", "service_running", mapOf(
+                "enabled" to AppController.prefs.blockQuic.toString(),
+                "status" to "running"
+            ))
             Log.d(TAG, "VPN/TUN started successfully. proxyOnly=$proxyOnly blockQuic=${AppController.prefs.blockQuic}")
             updateNotification(if (proxyOnly) "Прокси активен • ${strategy.name}" else "Обход активен • ${strategy.name}")
         } catch (abort: StartAbort) {
+            DiagnosticStore.record(this, "vpn", "start_aborted", mapOf("phase" to "aborted"))
             cleanupEngine()
             afterCleanup(abort.userMessage)
         } catch (t: Throwable) {
+            DiagnosticStore.record(this, "vpn", "start_error", mapOf("exception" to t.javaClass.simpleName))
             Log.e(TAG, "Engine start failed", t)
             val message = t.message ?: t.javaClass.simpleName
             cleanupEngine()
@@ -408,15 +421,12 @@ class ZapretVpnService : VpnService() {
 
         builder.addAddress("10.10.10.10", 32)
         builder.addRoute("0.0.0.0", 0)
-        // IPv6 отключён по умолчанию: Google AI рекомендует не добавлять IPv6-маршруты,
-        // т.к. трафик уходит мимо TUN по IPv6, где DPI работает иначе.
-        if (AppController.prefs.ipv6) {
-            Log.d(TAG, "IPv6 enabled in TUN")
-            builder.addAddress("fd00::1", 128)
-            builder.addRoute("::", 0)
-        } else {
-            Log.d(TAG, "IPv6 disabled in TUN (recommended for DPI bypass)")
-        }
+        // Always capture IPv6 so it cannot escape the VPN. The packet pump
+        // returns ICMPv6 No Route when IPv6 is disabled, or forwards it through
+        // the local SOCKS tunnel when the user explicitly enables IPv6.
+        builder.addAddress("fd00::1", 128)
+        builder.addRoute("::", 0)
+        Log.d(TAG, "IPv6 route captured; forwarding enabled=${AppController.prefs.ipv6}")
         val dns = AppController.prefs.dns.trim()
         if (dns.isNotEmpty()) {
             try {

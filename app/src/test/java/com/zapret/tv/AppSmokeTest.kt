@@ -321,7 +321,7 @@ class AppSmokeTest {
         idle()
         var texts = allTexts(container.getChildAt(0))
         assertTrue(texts.any { it.contains(BuildConfig.VERSION_NAME) })
-        assertTrue(texts.any { it == "не задан" })
+        assertTrue(texts.any { it.contains("api.github.com/repos/slauka888/zapret-") })
 
         activity.navigate(ScreenId.SETTINGS)
         idle()
@@ -422,12 +422,19 @@ class AppSmokeTest {
         // Default service targets
         val targets = AppController.services.testTargets()
         assertTrue(targets.size in 3..12)
-        assertEquals("youtube.com", targets.first())
+        assertEquals("https://www.youtube.com/generate_204", targets.first())
         assertTrue(targets.contains("youtu.be"))
+        assertTrue(
+            "googlevideo target must be probed: $targets",
+            targets.contains("https://redirector.googlevideo.com/generate_204")
+        )
+        assertTrue(targets.contains("https://manifest.googlevideo.com/generate_204"))
 
         // Strategies bundled
         val list = AppController.strategies.strategies
         assertTrue(list.size >= 60)
+        assertTrue("direct strategy bundled", list.any { it.id == "direct" })
+        assertTrue("community googlevideo strategy bundled", list.any { it.id == "comm-393-blues" })
         val args = AppController.strategies.resolveArgs(list[0], 10900)
         assertEquals(listOf("--ip", "127.0.0.1", "--port", "10900"), args.take(4))
         assertTrue(args.size > 4)
@@ -618,7 +625,8 @@ class AppSmokeTest {
         idle()
         val root = container.getChildAt(0)
 
-        // Validation rejects non-http URLs.
+        // Validation rejects non-http URLs without changing the channel default.
+        val defaultManifestUrl = AppController.prefs.apkManifestUrl
         clickText(root, "URL манифеста APK")
         idle(400)
         var dialog = ShadowDialog.getLatestDialog()
@@ -628,7 +636,7 @@ class AppSmokeTest {
         clickText(decor, "Сохранить")
         idle(250)
         assertTrue(isDialogActive())
-        assertEquals("", AppController.prefs.apkManifestUrl)
+        assertEquals(defaultManifestUrl, AppController.prefs.apkManifestUrl)
         assertTrue(allTexts(decor).any { it.contains("http://") })
 
         edit.setText("https://example.com/update.json")

@@ -165,8 +165,11 @@ class ServiceRepository(private val context: Context, private val prefs: Prefs) 
                 domains = (youtubeDomains + googleList.filter { it.contains("youtube") || it.contains("yt") || it.contains("ggpht") }).distinct(),
                 siteAssets = listOf("youtube", "googlevideo"),
                 curatedSites = listOf(
-                    "youtube.com", "youtu.be", "i.ytimg.com", "yt3.ggpht.com",
-                    "youtubei.googleapis.com", "www.youtube.com"
+                    "https://www.youtube.com/generate_204",
+                    "https://redirector.googlevideo.com/generate_204",
+                    "https://manifest.googlevideo.com/generate_204",
+                    "youtubei.googleapis.com", "i.ytimg.com", "youtu.be",
+                    "www.youtube.com", "youtube.com"
                 ),
                 priority = 100
             ),
@@ -308,7 +311,13 @@ class ServiceRepository(private val context: Context, private val prefs: Prefs) 
         val pools = (enabled.ifEmpty { chosen }).map { cand -> LinkedHashSet(candidatesFor(cand)) }
         val result = LinkedHashSet<String>()
         val maxTotal = 12
-        if (pools.isEmpty()) return listOf("youtube.com", "youtu.be", "i.ytimg.com")
+        if (pools.isEmpty()) {
+            return listOf(
+                "https://www.youtube.com/generate_204",
+                "https://redirector.googlevideo.com/generate_204",
+                "youtu.be", "i.ytimg.com"
+            )
+        }
         // Primary (highest priority) service gets up to 6 probes, others 3 each.
         for ((index, pool) in pools.withIndex()) {
             val take = if (index == 0) 6 else 3

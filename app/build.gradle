@@ -9,6 +9,12 @@ if (keystorePropsFile.exists()) {
     keystorePropsFile.withInputStream { keystoreProps.load(it) }
 }
 
+// Dedicated, non-production key for the side-by-side Developer application.
+// It is intentionally separate from the Stable release signing key.
+def developerKeystoreFile = rootProject.file("signing/developer-debug.keystore")
+def developerBuildNumber = (project.findProperty("developerBuildNumber") ?: "1").toString().toInteger()
+def buildCommit = (System.getenv("GITHUB_SHA") ?: "local").take(12)
+
 android {
     namespace "com.zapret.tv"
     compileSdk 35
@@ -17,10 +23,12 @@ android {
 
     defaultConfig {
         applicationId "com.zapret.tv"
+        buildConfigField "String", "BUILD_COMMIT", "\"${buildCommit}\""
+        buildConfigField "int", "DEVELOPER_BUILD_NUMBER", "0"
         minSdk 24
         targetSdk 34
-        versionCode 2
-        versionName "1.1.0"
+        versionCode 3
+        versionName "1.2.0"
         ndk {
             abiFilters "arm64-v8a", "armeabi-v7a", "x86_64"
         }
@@ -47,6 +55,12 @@ android {
                 keyPassword keystoreProps.getProperty("keyPassword")
             }
         }
+        developer {
+            storeFile developerKeystoreFile
+            storePassword "zapret-tv-dev-only-2026"
+            keyAlias "zapret-tv-developer"
+            keyPassword "zapret-tv-dev-only-2026"
+        }
     }
 
     buildTypes {
@@ -59,8 +73,20 @@ android {
             proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"
         }
         debug {
+            buildConfigField "int", "DEVELOPER_BUILD_NUMBER", "${developerBuildNumber}"
             applicationIdSuffix ".debug"
-            versionNameSuffix "-debug"
+            versionNameSuffix "-dev.${developerBuildNumber}"
+            signingConfig signingConfigs.developer
+        }
+    }
+
+    // Keep Developer versionCode monotonically increasing so Android accepts
+    // an in-app update of com.zapret.tv.debug over the previously installed APK.
+    applicationVariants.all { variant ->
+        if (variant.buildType.name == "debug") {
+            variant.outputs.each { output ->
+                output.versionCodeOverride = 100000 + developerBuildNumber
+            }
         }
     }
 
@@ -82,18 +108,24 @@ android {
         jniLibs {
             useLegacyPackaging true
         }
+        resources {
+            // JavaMail and Android Activation both ship license/notice files.
+            // Merge duplicates so the APK retains both projects' legal notices.
+            merges += ["META-INF/LICENSE.md", "META-INF/NOTICE.md"]
+        }
     }
     testOptions {
         unitTests {
             includeAndroidResources = true
             returnDefaultValues = true
-        }
+            }
     }
 }
 
 dependencies {
     implementation "org.jetbrains.kotlin:kotlin-stdlib:2.0.21"
     implementation "com.squareup.okhttp3:okhttp:4.12.0"
+    debugImplementation "com.sun.mail:android-mail:1.6.8"
     implementation fileTree(dir: "libs", include: ["*.aar", "*.jar"])
     testImplementation "junit:junit:4.13.2"
     testImplementation "org.robolectric:robolectric:4.18.1"
